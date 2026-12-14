@@ -8,7 +8,8 @@ prose; keep `aiiro` alone for the repo name, crate/binary names, paths, and code
 **What it is.** A native-Rust Wayland compositor that reproduces the look and feel of
 SGI's 4DWM (the IRIX 4D Window Manager) on a modern Linux desktop. Not an emulator,
 not X11 — a real Wayland compositor whose *skin and behavior* are 4DWM: beveled gray
-server-side decorations, stippled title bars, the frame-menu window operations, the
+server-side decorations (tan active / gray inactive title bars — see §3),
+the frame-menu window operations, the
 Front Panel, the IRIX feel.
 
 **Mode.** REAL — public GitHub repo `nkavassalis/aiiro`, **MIT license** (Nick's call,
@@ -34,7 +35,7 @@ the compositor**, and it must:
    frame itself. Clients that ignore the negotiation (some Electron apps) need a
    per-app override list in config. This is the single biggest fidelity risk in the
    whole project — everything visual hangs off SSD.
-2. **Draw the frame in software.** The 4DWM look (1–2px bevels, 50% stipple dithers,
+2. **Draw the frame in software.** The 4DWM look (1–2px bevels, flat shaded bars, occasional dithers,
    carved grooves) is trivial for a 2D software canvas and is *identical* whether the
    output is GPU or CPU. Render decorations with `tiny-skia` (pure-Rust 2D canvas)
    into a CPU buffer, upload as a texture. No skia, no cairo, no GPU shader deps.
@@ -48,13 +49,13 @@ the compositor**, and it must:
 |---|---|---|
 | Compositor framework | **Smithay** (+ start from its `anvil` example) | The only mature pure-Rust Wayland framework; Sway-like compositors are built on it. Rejected: wlroots via bindings (not native Rust), building protocols on `wayland-rust` raw (years of work), Mir/Cosmic stacks (pull their own opinionated shells) |
 | Event loop | `calloop` (comes with Smithay) | — |
-| Rendering | Smithay renderer; decorations via `tiny-skia` CPU canvas | pure Rust, no C dep; the 4DWM look is flat shading + stipple, not gradients |
+| Rendering | Smithay renderer; decorations via `tiny-skia` CPU canvas | pure Rust, no C dep; the 4DWM look is flat shading + bevels, not gradients |
 | Input | `xkbcommon` crate | house-standard, Smithay-integrated |
 | XWayland | Smithay's **XWL** feature (Xwayland as a child Wayland client) | needed for any app without native Wayland; phase 6, not phase 1 |
 | Config | single TOML file (`~/.config/aiiro/config.toml`) + hot-reload on change | house rule: one config file, deep-merged over defaults |
 | Logging | `tracing` + `tracing-subscriber`, file + stderr | compositor crashes with no terminal attached; logs must go to a file |
 | Tests | `cargo test` hermetic tier + nested-session integration tier (below) | no Playwright here — the "browser tier" equivalent is a nested compositor + scripted Wayland clients |
-| Assets | **recreated from scratch**, never extracted from IRIX | SGI binaries/bitmaps are copyrighted; stipple patterns and icons are re-implemented from screenshots, pixel by pixel, as code-generated patterns |
+| Assets | **recreated from scratch**, never extracted from IRIX | SGI binaries/bitmaps are copyrighted; bevel/stipple patterns and icons are re-implemented from screenshots, pixel by pixel, as code-generated patterns |
 
 **New dependencies need Nick's OK** (house rule). The list above is the proposal;
 the big ones are `smithay`, `anvil`, `tiny-skia`, `tracing`, `serde`/`toml`,
@@ -66,19 +67,25 @@ The spec we hold ourselves to, in priority order. (Reference: IRIX 6.x 4Dwm
 screenshots and the 4Dwm Style Manager docs; source of truth is side-by-side
 screenshot diffs, kept in `tests/reference/`.)
 
-**Window frames**
-- Gray base color (IRIX face ≈ `#b3b3b3`), 3D bevels: light top/left, dark
-  bottom/right, 2px outer bevel on all four sides.
-- Active title bar: solid face with raised bevel + title text centered, bold weight
-  of the bundled TeX Gyre Heros (IRIX used Bitstream Swiss 721; Heros is the free
-  Helvetica-metric stand-in — see §7.6).
-  Inactive: **50% stipple dither** over the face color — the signature look.
-  (Verify against references: which states are stippled vs solid is exactly the
-  kind of detail to get right early.)
-- Frame buttons as small beveled squares: frame/menu button left (the "4D"/SGI
-  logo menu — we draw an original mark, not the SGI logo, for trademark safety),
-  minimize / maximize ("realize") / close right. Pressed state = inverted bevel.
-- Resize handles integrated into the bevel; grab on the frame edge.
+**Window frames** — CORRECTED 2026-12-14 against `tests/reference/Irixnetscape.png`
+(IRIX 6.5, local-only). The first draft of this checklist (memory-based: gray face,
+50% stippled inactive bar, centered bold title, close button) was **wrong**; the
+following is pixel-measured from the reference and encoded in `aiiro-theme` tests:
+- **Active** title bar: IRIX tan `#A59F80` (hilite `#DAD7CA`, shadow `#5B5746`).
+  **Inactive**: solid gray `#808080` (hilite `#C6C6C6`, shadow `#424242`). No
+  stipple anywhere on the bar.
+- 1px **black outline** around the whole window; black separator lines above and
+  below the title bar. Border strip: 2 hilite + 3 base + 1 shadow. Total top
+  chrome 32px (== compositor `HEADER_BAR_HEIGHT`, cross-crate test).
+- Title text: **black italic** (TeX Gyre Heros Italic, bundled), **left-aligned**
+  after the minimize button — not centered, not bold.
+- **Two** buttons only: **minimize** left (underscore glyph), **realize** right
+  (square outline) — black-outlined beveled squares, ~27×21. No close button, no
+  menu button in the default frame (close = Alt+F4 / frame menu, Phase 3). The
+  earlier bold-"4" menu mark is gone.
+- Desktop background: steel blue `#4C719E` (not gray).
+- Pressed = inverted bevel, hover = darker face (both NOT in the reference —
+  unverified until we see pressed/hover crops).
 
 **Frame menu** (click the left button — the canonical 4DWM interaction)
 - Motif-style menu, beveled, gray: **Move, Size, Minimize, Maximize, Shade,

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 /// Test client's solid fill (aiiro-testclient IRIX_GRAY = 0xFFB3B3B3).
 const CLIENT_GRAY: u8 = 0xB3;
-/// Desktop fill from render_offscreen::DESKTOP_GRAY.
-const DESKTOP_GRAY: u8 = 0x98;
+/// Desktop fill — 4DWM steel blue, from aiiro_theme::DESKTOP.
+const DESKTOP: (u8, u8, u8) = (0x4C, 0x71, 0x9E);
 
 #[test]
 fn offscreen_render_shows_client_pixels() {
@@ -87,16 +87,16 @@ fn offscreen_render_shows_client_pixels() {
     let outside = px((loc.x + 321) as u32, (loc.y + 241) as u32);
     assert_eq!(
         (outside.red(), outside.green(), outside.blue()),
-        (DESKTOP_GRAY, DESKTOP_GRAY, DESKTOP_GRAY),
-        "pixel outside the window is not the IRIX desktop gray"
+        DESKTOP,
+        "pixel outside the window is not the 4DWM steel-blue desktop"
     );
 
     // Far corner of the canvas: desktop gray too (no stray fills).
     let far = px(1279, 1023);
     assert_eq!(
         (far.red(), far.green(), far.blue()),
-        (DESKTOP_GRAY, DESKTOP_GRAY, DESKTOP_GRAY),
-        "canvas corner is not desktop gray"
+        DESKTOP,
+        "canvas corner is not desktop blue"
     );
 }
 
@@ -180,42 +180,48 @@ fn ssd_window_gets_themed_frame() {
     };
     let rgb = |p: tiny_skia::PremultipliedColorU8| (p.red(), p.green(), p.blue());
 
-    // Frame origin: BEVEL left of the content, TOP_CHROME above it.
-    let fx = (loc.x - aiiro_theme::BEVEL as i32).max(0) as u32;
+    // Frame origin: outline+strip left of the content, TOP_CHROME above.
+    let inset = (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP) as i32;
+    let fx = (loc.x - inset).max(0) as u32;
     let fy = (loc.y - aiiro_theme::TOP_CHROME as i32).max(0) as u32;
     let (fw, _fh) = aiiro_theme::frame_size(320, 240);
 
-    // 1. Outer bevel top edge is highlight white across the frame.
-    assert_eq!(rgb(px(fx + fw / 2, fy)), (255, 255, 255), "frame top bevel");
-    // 2. Outer bevel right edge is shadow.
-    assert_eq!(
-        rgb(px(fx + fw - 1, fy + 10)),
-        (aiiro_theme::SHADOW[0], aiiro_theme::SHADOW[1], aiiro_theme::SHADOW[2]),
-        "frame right bevel"
+    // 1. 1px black outline across the frame top.
+    assert_eq!(rgb(px(fx + fw / 2, fy)), (0, 0, 0), "frame top outline");
+    // 2. Active title bar interior: IRIX tan (measured 4DWM active color —
+    // not gray, not stipple, not the old anvil green). Sample right of the
+    // title text, left of the realize button.
+    let bar_row = fy + aiiro_theme::OUTLINE_PX + 7 + aiiro_theme::HEADER_H / 2;
+    let tan = (
+        aiiro_theme::ACTIVE_FACE[0],
+        aiiro_theme::ACTIVE_FACE[1],
+        aiiro_theme::ACTIVE_FACE[2],
     );
-    // 3. Active title bar interior: solid face gray (not stipple, not the
-    // old anvil green tint). Sample left of the centered title text.
-    let bar_row = fy + aiiro_theme::BEVEL + aiiro_theme::HEADER_H / 2;
-    assert_eq!(
-        rgb(px(fx + aiiro_theme::BEVEL + 30, bar_row)),
-        (aiiro_theme::FACE[0], aiiro_theme::FACE[1], aiiro_theme::FACE[2]),
-        "active title bar is not solid face gray"
+    assert_eq!(rgb(px(fx + 200, bar_row)), tan, "active title bar is not IRIX tan");
+    // 3. Realize button: black outline at its top edge.
+    let (bx, by, bw, _bh) = aiiro_theme::button_rect(fw, aiiro_theme::Button::Realize);
+    assert_eq!(rgb(px(fx + bx + bw / 2, fy + by)), (0, 0, 0), "realize button outline");
+    // 4. Title ink starts LEFT-ALIGNED right after the minimize button
+    // (italic Heros), and does not reach the realize button.
+    let (mbx, _mby, mbw, _mbh) = aiiro_theme::button_rect(fw, aiiro_theme::Button::Minimize);
+    let ink_in = |x0: u32, x1: u32| -> usize {
+        (x0..x1)
+            .map(|x| {
+                ((fy + aiiro_theme::OUTLINE_PX + 8)..(fy + aiiro_theme::TOP_CHROME - 2))
+                    .filter(|&y| {
+                        let p = px(x, y);
+                        p.red() < 60 && p.green() < 60 && p.blue() < 60
+                    })
+                    .count()
+            })
+            .sum()
+    };
+    assert!(
+        ink_in(fx + mbx + mbw + 2, fx + mbx + mbw + 62) > 20,
+        "title 'Indigo Tools' was not painted left-aligned after minimize"
     );
-    // 4. Close button top edge (raised bevel) at the theme's button rect.
-    let (bx, by, bw, _bh) = aiiro_theme::button_rect(fw, aiiro_theme::Button::Close);
-    assert_eq!(
-        rgb(px(fx + bx + bw / 2, fy + by)),
-        (255, 255, 255),
-        "close button not raised"
-    );
-    // 5. Title glyphs are painted somewhere in the title band (dark ink).
-    let ink = ((fx + 60)..(fx + fw - 80)).any(|x| {
-        ((fy + 2)..(fy + aiiro_theme::TOP_CHROME - 2)).any(|y| {
-            let p = px(x, y);
-            p.red() < 60 && p.green() < 60 && p.blue() < 60
-        })
-    });
-    assert!(ink, "title 'Indigo Tools' was not painted into the header");
+    let (rbx, _, _, _) = aiiro_theme::button_rect(fw, aiiro_theme::Button::Realize);
+    assert_eq!(ink_in(fx + rbx - 55, fx + rbx - 3), 0, "title must not reach the realize button");
     // 6. Content still renders exactly at the content hole.
     assert_eq!(
         rgb(px((loc.x + 160) as u32, (loc.y + 120) as u32)),

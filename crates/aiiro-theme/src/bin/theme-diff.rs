@@ -19,20 +19,20 @@ fn states() -> Vec<(&'static str, FrameState)> {
         ("active", FrameState::active_frame()),
         ("inactive", FrameState::inactive_frame()),
         (
-            "active_close_hover",
-            FrameState { active: true, hovered: Some(Button::Close), pressed: None },
+            "active_realize_hover",
+            FrameState { active: true, hovered: Some(Button::Realize), pressed: None },
         ),
         (
-            "active_menu_pressed",
-            FrameState { active: true, hovered: None, pressed: Some(Button::Menu) },
+            "active_minimize_pressed",
+            FrameState { active: true, hovered: None, pressed: Some(Button::Minimize) },
         ),
         (
-            "active_close_pressed",
-            FrameState { active: true, hovered: None, pressed: Some(Button::Close) },
+            "active_realize_pressed",
+            FrameState { active: true, hovered: None, pressed: Some(Button::Realize) },
         ),
         (
-            "inactive_maximize_hover",
-            FrameState { active: false, hovered: Some(Button::Maximize), pressed: None },
+            "inactive_minimize_hover",
+            FrameState { active: false, hovered: Some(Button::Minimize), pressed: None },
         ),
     ]
 }

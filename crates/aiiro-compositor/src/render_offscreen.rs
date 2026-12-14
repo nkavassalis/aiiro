@@ -26,12 +26,15 @@ use crate::shell::WindowElement;
 use crate::state::Backend;
 use crate::AnvilState;
 
-/// IRIX desktop background gray (`#989898`), the canvas every 4DWM screen
-/// sat on. Used by the offscreen renderer and asserted by pixel tests.
-pub const DESKTOP_GRAY: u8 = 0x98;
+/// 4DWM default desktop — steel blue `#4C719E`, measured from the IRIX
+/// reference screenshot. Single source of truth: `aiiro_theme::DESKTOP`.
+pub fn desktop_rgb() -> [u8; 3] {
+    aiiro_theme::DESKTOP
+}
 
 fn desktop_color() -> Color {
-    Color::from_rgba8(DESKTOP_GRAY, DESKTOP_GRAY, DESKTOP_GRAY, 255)
+    let [r, g, b] = aiiro_theme::DESKTOP;
+    Color::from_rgba8(r, g, b, 255)
 }
 
 /// Decode one window's current client buffer into a Pixmap, or `None` if
@@ -124,10 +127,10 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 let (fw, fh) =
                     aiiro_theme::frame_size(content.size.w.max(1) as u32, content.size.h.max(1) as u32);
                 let hb = &window.decoration_state().header_bar;
-                let hovered = if hb.close_button_hover {
-                    Some(aiiro_theme::Button::Close)
-                } else if hb.maximize_button_hover {
-                    Some(aiiro_theme::Button::Maximize)
+                // anvil's SSD tracks two hovers; the right-hand one maps
+                // to our Realize button (the frame's only right button).
+                let hovered = if hb.maximize_button_hover {
+                    Some(aiiro_theme::Button::Realize)
                 } else {
                     None
                 };
@@ -138,8 +141,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     pressed: None,
                 };
                 let frame = aiiro_theme::draw_frame(fw, fh, &window_title(window), &state);
+                let inset = (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP) as i32;
                 pixmap.draw_pixmap(
-                    loc.x - aiiro_theme::BEVEL as i32,
+                    loc.x - inset,
                     loc.y - aiiro_theme::TOP_CHROME as i32,
                     frame.as_ref(),
                     &PixmapPaint {
