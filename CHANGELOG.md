@@ -4,6 +4,34 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### Phase 1 — minimal compositor: first real pixels (2026-12-14)
+
+- **CPU rendering**: `render_offscreen` (tiny-skia) paints the IRIX-gray
+  desktop, SSD header bars, and client ARGB8888 buffers back-to-front;
+  `aiiro-headless` writes a proof screenshot once the first window has a
+  buffer. Verified: 320×240 of client gray `(179,179,179)` on desktop gray
+  `(152,152,152)`.
+- **Window management**: click-to-focus + raise (was anvil's), `Super+Tab`
+  view cycling (MRU ring in `state.rs`), window close → space unmap +
+  view-ring prune + focus clear via a destruction-hook + reap timer
+  (anvil left dead windows in the space forever).
+- **4DWM drags**: Super+left-drag moves a window from anywhere;
+  Super+right-drag resizes from the bottom-right (`try_super_drag_move` /
+  `try_super_drag_resize`, `resize_request_xdg` extracted for compositor-
+  initiated resize).
+- **`headless::map_headless_output()`**: virtual 1280×1024 output —
+  focus/raise hit-testing runs through outputs; without one nothing ever
+  focuses, silently.
+- **`aiiro-testclient` grew real toolkit behavior**: acks every configure,
+  allocates a fresh correctly-sized buffer per configure, calls
+  `set_window_geometry`, flushes after every commit (the flush was a real
+  bug: unflushed mapped-buffer commits never reached the compositor).
+- **Nested tier 2 → 7 tests** (+ shared `tests/common` harness, pixel
+  tests, state-transition tests, Super-drag move/resize tests); clippy
+  clean on all targets; `main.rs` de-anvilled. `docs/phase-1.md` records
+  the eight scars.
+- Fixed the `airoo` → `aiiro` typo across README/PLAN/Cargo descriptions.
+
 ### Phase 0 — spike (2026-12-14)
 
 - Workspace scaffolded: `crates/aiiro-compositor` (Smithay `v0.7.0` anvil

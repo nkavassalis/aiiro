@@ -1,4 +1,4 @@
-# airoo (藍色) — plan
+# aiiro (藍色) — plan
 
 **Naming convention (Nick, 2026-12-14):** the project's display name is
 **aiiro (藍色)** — "blue", for the Indigo era. Use it in README/docs titles and
@@ -28,7 +28,7 @@ On Wayland there is no "window manager" separate from the compositor — **aiiro
 the compositor**, and it must:
 
 1. **Force server-side decorations.** Most xdg-shell clients do client-side
-   decorations (CSD) and draw their own title bars. airoo advertises the
+   decorations (CSD) and draw their own title bars. aiiro advertises the
    `xdg_decoration_manager_v1` protocol with mode `server_side` and draws the 4DWM
    frame itself. Clients that ignore the negotiation (some Electron apps) need a
    per-app override list in config. This is the single biggest fidelity risk in the
@@ -38,7 +38,7 @@ the compositor**, and it must:
    output is GPU or CPU. Render decorations with `tiny-skia` (pure-Rust 2D canvas)
    into a CPU buffer, upload as a texture. No skia, no cairo, no GPU shader deps.
 3. **Behave like a stacking WM.** 4DWM is overlapping/stacking (it predates tiling
-   culture), so airoo is a stacking compositor: click-to-focus, raise, shade, stick.
+   culture), so aiiro is a stacking compositor: click-to-focus, raise, shade, stick.
    No tiling in v1. That's a deliberate design decision, not an omission.
 
 ## 2. Stack
@@ -93,7 +93,7 @@ screenshot diffs, kept in `tests/reference/`.)
   (idle-inhibit + blank), a "Realize/Iconify" window group, load monitor (real
   `/proc/loadavg` sparkline — the era's Load Meter was real too), and a Quit.
 - Panel is a **separate binary in the workspace** (`aiiro-panel`) speaking
-  layer-shell + a small private airoo-control protocol over a Unix socket —
+  layer-shell + a small private aiiro-control protocol over a Unix socket —
   dogfoods the public protocol surface instead of hard-coding the shell.
 
 **Behavioral tells**
@@ -114,8 +114,8 @@ handcrafted bitmap title font toggle (§7.6).
 
 ```
 crates/
-  airoo-core/        # types: geometry, theme tokens, config schema, error types
-  airoo-compositor/  # the compositor binary (smithay/anvil based)
+  aiiro-core/        # types: geometry, theme tokens, config schema, error types
+  aiiro-compositor/  # the compositor binary (smithay/anvil based)
     src/
       main.rs        # backend selection (wayland-nested | drm), run loop
       state.rs       # compositor State: spaces, focus stack, per-toplevel 4DwmState
@@ -123,20 +123,20 @@ crates/
       decor/         # SSD engine: layout (titlebar/buttons) + tiny-skia painting
       frame_menu/    # the Motif-style menu: model, painting, pointer/keyboard grab
       input.rs       # keyboard: keymap, keybindings, compositor shortcuts
-      panel_svc/     # unix-socket control protocol server for airoo-panel
+      panel_svc/     # unix-socket control protocol server for aiiro-panel
       render.rs      # output render pass: background, surfaces, decorations
-  airoo-panel/       # Front Panel: layer-shell client + control-protocol client
-  airoo-theme/       # theme tokens: colors, bevel widths, stipple patterns, fonts
+  aiiro-panel/       # Front Panel: layer-shell client + control-protocol client
+  aiiro-theme/       # theme tokens: colors, bevel widths, stipple patterns, fonts
                      # pure data + painting helpers; unit-testable without a display
-  airooctl/          # CLI: query/steer the running compositor (list windows, etc.)
+  aiiroctl/          # CLI: query/steer the running compositor (list windows, etc.)
 tests/
   hermetic/          # cargo tests: theme painting (pixel asserts on tiny-skia
                      # buffers), config parsing, geometry math, protocol codec
-  nested/            # integration: spawn airoo on the wayland backend inside a
+  nested/            # integration: spawn aiiro on the wayland backend inside a
                      # headless reference compositor, drive real xdg clients
                      # (weston-headless-run or a tiny rust test compositor),
                      # assert window list / focus / decoration geometry via
-                     # airooctl + wayland-client test harness
+                     # aiiroctl + wayland-client test harness
   reference/         # LOCAL-ONLY (gitignored): real IRIX 4DWM screenshots for
                      # side-by-side review. Never committed — SGI copyright.
   golden/            # OUR OWN committed expected renders (tiny-skia output)
@@ -176,7 +176,7 @@ rough; phases 1–3 are where the project lives or dies.
   buffer → expected RGBA crops), config fuzz, geometry/bevel math, control-protocol
   codec round-trips, state machine transitions (focus stack, shade, stick).
 - **Nested integration tier** (`cargo test --test nested`, the `-m ui` analogue):
-  airoo launched with Smithay's *wayland backend* nested inside a headless reference
+  aiiro launched with Smithay's *wayland backend* nested inside a headless reference
   compositor, driven by scripted `wayland-client` test clients that map windows with
   known geometry; assert via `aiiroctl` + protocol state. Auto-skips (exit 0 + SKIP)
   when the nested harness binary is missing, same policy as the Playwright tier.
@@ -223,12 +223,15 @@ rough; phases 1–3 are where the project lives or dies.
 - 2026-12-14 — Title-bar font: bundle **TeX Gyre Heros**, rendered deterministically
   in-repo (no fontconfig) (§7.6). Post-v1 roadmap: handcrafted bitmap title font as a
   `theme.title_font` toggle.
-- **Open**: nothing blocking phase 0.
+- **Open**: nothing blocking phase 2.
 
-## 9. First concrete next step
+## 9. Status
 
-Phase 0 spike, in this order:
-1. `cargo init` workspace per §4, add pinned deps, get `anvil`'s example compiling.
-2. Run it nested here (weston headless or smithay's own test harness), map a window.
-3. Write `docs/spike-0.md` with exact crate versions + what broke.
-4. Then phase 1 proper on a `feat/minimal-compositor` branch.
+- **Phase 0 complete** (PR #1, merged 2026-12-14) — see `docs/spike-0.md`.
+- **Phase 1 complete** (2026-12-14, `feat/minimal-compositor`) — map /
+  focus (click + Super+Tab) / raise / close / Super-drag move+resize, all
+  under nested tests; CPU offscreen rendering verified pixel-exact. See
+  `docs/phase-1.md`.
+- **Next: Phase 2** — SSD engine + 4DWM theme (`aiiro-theme` crate, bevels,
+  stipple, buttons, golden-image diffs), decoration negotiation tested in
+  the nested tier, side-by-side review with Nick.

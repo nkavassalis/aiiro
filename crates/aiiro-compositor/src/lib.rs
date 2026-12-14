@@ -10,8 +10,10 @@
 pub mod cursor;
 pub mod drawing;
 pub mod focus;
+pub mod headless;
 pub mod input_handler;
 pub mod render;
+pub mod render_offscreen;
 pub mod shell;
 pub mod state;
 #[cfg(feature = "udev")]

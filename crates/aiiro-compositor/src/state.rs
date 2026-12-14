@@ -177,6 +177,54 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub renderdoc: Option<renderdoc::RenderDoc<renderdoc::V141>>,
 
     pub show_window_preview: bool,
+
+    /// Most-recently-used window history for `Super+Tab` view cycling
+    /// (4DWM "next window"). Front = most recent. Stale entries are pruned
+    /// lazily in [`AnvilState::change_view`]; every focus/activate path calls
+    /// [`AnvilState::note_view_focus`].
+    pub view_history: Vec<WindowElement>,
+
+    /// Windows whose surfaces were destroyed (client closed or was killed)
+    /// and which still sit in the [`AnvilState::space`]. The xdg destruction
+    /// hook queues them here and schedules an idle callback; the idle pass
+    /// runs [`AnvilState::reap_dead_windows`]. Anvil never did this — dead
+    /// windows lingered forever (scar 2026-12-14: kill -9'd test client left
+    /// a dead element in the space and the close test failed).
+    pub pending_reap: std::sync::Arc<std::sync::Mutex<Vec<WindowElement>>>,
+}
+
+impl<BackendData: Backend + 'static> AnvilState<BackendData> {
+    /// Record `window` as the most-recently-used view (front of the
+    /// `Super+Tab` ring). Idempotent: moves an existing entry to the front.
+    pub fn note_view_focus(&mut self, window: &WindowElement) {
+        self.view_history.retain(|w| w != window);
+        self.view_history.insert(0, window.clone());
+    }
+
+    /// `Super+Tab`: focus the least-recently-used window and raise it.
+    /// Repeated presses rotate through all windows in MRU order (each press
+    /// pushes the just-focused window back into the ring). With fewer than
+    /// two live windows this is a no-op.
+    pub fn change_view(&mut self) {
+        // Prune closed/unmapped windows; WindowElement equality is by Window
+        // identity (Arc id), same as the Space's own bookkeeping.
+        self.view_history
+            .retain(|w| smithay::utils::IsAlive::alive(&w.0) && self.space.element_location(w).is_some());
+        if self.view_history.len() < 2 {
+            return;
+        }
+        let next = self.view_history.pop().expect("len checked above");
+        self.view_history.retain(|w| w != &next);
+        self.view_history.insert(0, next.clone());
+
+        self.space.raise_element(&next, true);
+        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+        self.seat.get_keyboard().unwrap().set_focus(
+            self,
+            Some(crate::focus::KeyboardFocusTarget::Window(next.0.clone())),
+            serial,
+        );
+    }
 }
 
 #[derive(Debug)]
@@ -653,7 +701,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         SecurityContextState::new::<Self, _>(&dh, |client| {
             client
                 .get_data::<ClientState>()
-                .map_or(true, |client_state| client_state.security_context.is_none())
+                .is_none_or(|client_state| client_state.security_context.is_none())
         });
 
         // init input
@@ -665,6 +713,24 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             .expect("Failed to initialize the keyboard");
 
         let keyboard_shortcuts_inhibit_state = KeyboardShortcutsInhibitState::new::<Self>(&dh);
+
+        // Drain the window-destruction reap queue (see
+        // watch_window_destruction / reap_dead_windows). A timer rather
+        // than an idle callback because the destruction hook must be
+        // Send+Sync and cannot capture the LoopHandle.
+        handle
+            .insert_source(
+                smithay::reexports::calloop::timer::Timer::from_duration(std::time::Duration::from_millis(
+                    100,
+                )),
+                |_, _, state: &mut AnvilState<BackendData>| {
+                    state.reap_dead_windows();
+                    smithay::reexports::calloop::timer::TimeoutAction::ToDuration(
+                        std::time::Duration::from_millis(100),
+                    )
+                },
+            )
+            .ok();
 
         #[cfg(feature = "xwayland")]
         let xwayland_shell_state = xwayland_shell::XWaylandShellState::new::<Self>(&dh.clone());
@@ -716,6 +782,54 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             #[cfg(feature = "debug")]
             renderdoc: renderdoc::RenderDoc::new().ok(),
             show_window_preview: false,
+            view_history: Vec::new(),
+            pending_reap: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        }
+    }
+
+    /// Queue `window` for removal once its surface is destroyed. Call this
+    /// for every mapped window; the hook fires on both graceful xdg close
+    /// and client death (socket teardown destroys the surface).
+    pub fn watch_window_destruction(&self, window: &WindowElement, surface: &WlSurface) {
+        let pending = self.pending_reap.clone();
+        let window = window.clone();
+        smithay::wayland::compositor::add_destruction_hook(surface, move |_state: &mut AnvilState<BackendData>, _surface| {
+            // Only queue here: the hook must stay Send+Sync (no LoopHandle
+            // capture) and we are inside resource destruction — mutating the
+            // space now would be a use-after-free waiting to happen. The
+            // reap timer in AnvilState::init drains the queue on the next
+            // event-loop turn.
+            pending.lock().unwrap().push(window.clone());
+        });
+    }
+
+    /// Remove queued windows that are no longer alive from the space, the
+    /// view ring, and the keyboard focus. Idempotent.
+    pub fn reap_dead_windows(&mut self) {
+        let queued = std::mem::take(&mut *self.pending_reap.lock().unwrap());
+        for window in queued {
+            if smithay::utils::IsAlive::alive(&window.0) {
+                continue;
+            }
+            // Focus first: clearing focus while the window is still in the
+            // space avoids a frame where a dead window is focused.
+            let focused = self
+                .seat
+                .get_keyboard()
+                .and_then(|kb| kb.current_focus())
+                .map(|target| {
+                    matches!(
+                        target,
+                        crate::focus::KeyboardFocusTarget::Window(ref w) if w == &window.0
+                    )
+                })
+                .unwrap_or(false);
+            if focused {
+                let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+                self.seat.get_keyboard().unwrap().set_focus(self, None, serial);
+            }
+            self.space.unmap_elem(&window);
+            self.view_history.retain(|w| w != &window);
         }
     }
 
