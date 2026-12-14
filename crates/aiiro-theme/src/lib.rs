@@ -597,16 +597,17 @@ pub fn draw_menu(items: &[MenuItem], width: u32, selected: Option<usize>, hovere
         let th = text_box_height(MENU_PX);
         let ty = row_y + (MENU_ITEM_H - th) / 2;
         draw_text(&mut px, inset + MENU_PAD, ty, &it.label, MENU_PX, ink);
-        // Leading check mark: two strokes (measured: Toolchest checked
-        // items show a ✓ in the left gutter).
+        // Leading check mark ✓ in the left gutter (measured: Toolchest
+        // checked items). Explicit pixels — the first attempt drew two
+        // strokes that did not share their vertex and rendered as two
+        // disconnected smudges (Nick, 2026-12-14).
         if it.checked {
-            let cx = inset + 3;
-            let cy = row_y + MENU_ITEM_H / 2;
-            for i in 0..3u32 {
-                fill(&mut px, cx + i, cy + i, 1, 1, pc(ink_rgb));
-            }
-            for i in 0..5u32 {
-                fill(&mut px, cx + 2 + i, cy + 2 + (3 - i.min(3)), 1, 1, pc(ink_rgb));
+            let cx = inset + 2;
+            let cy = row_y + (MENU_ITEM_H - 5) / 2;
+            const CHECK: [(u32, u32); 7] =
+                [(0, 2), (1, 3), (2, 4), (3, 3), (4, 2), (5, 1), (6, 0)];
+            for (dx, dy) in CHECK {
+                fill(&mut px, cx + dx, cy + dy, 1, 1, pc(ink_rgb));
             }
         }
         // Trailing submenu arrow ▸.

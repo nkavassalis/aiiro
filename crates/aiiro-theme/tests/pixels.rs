@@ -339,6 +339,19 @@ fn menu_check_and_submenu_glyphs() {
     };
     // Check mark occupies the left gutter of row 0 (before the text pad).
     assert!(ink_in(OUTLINE_PX + 1, OUTLINE_PX + 8, 0), "check mark in gutter");
+    // Exact shape: the 7-px ✓ has its vertex at (inset+2+2, row_y+(H-5)/2+4)
+    // with both arms present at their endpoints (guards the disconnected-
+    // strokes regression).
+    let row0_y = OUTLINE_PX + MENU_PAD_V;
+    let is_ink = |x: u32, y: u32| {
+        let (r, g, b, a) = px(&pm, x, y);
+        a > 128 && r < 80 && g < 80 && b < 80
+    };
+    let cx = OUTLINE_PX + 2;
+    let cy = row0_y + (MENU_ITEM_H - 5) / 2;
+    for (dx, dy) in [(0u32, 2u32), (1, 3), (2, 4), (3, 3), (4, 2), (5, 1), (6, 0)] {
+        assert!(is_ink(cx + dx, cy + dy), "check pixel ({dx},{dy}) missing");
+    }
     // Submenu arrow occupies the right edge of row 1.
     assert!(ink_in(w - OUTLINE_PX - 10, w - OUTLINE_PX - 1, 1), "submenu arrow at right");
     // Plain item: neither gutter has ink.
