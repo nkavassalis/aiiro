@@ -165,13 +165,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     toplevel.set_app_id(String::from("aiiro-testclient"));
     state.surface = Some(surface);
     state.xdg_surface = Some(xdg_surface);
-    state.surface.as_ref().unwrap().commit();
+    state.surface.as_ref().unwrap().commit(); conn.flush().map_err(|e| format!("flush: {e}"))?;
 
     let deadline = Instant::now() + Duration::from_secs(lifetime);
     loop {
         if Instant::now() >= deadline {
             println!("aiiro-testclient: lifetime over, exiting");
             return Ok(());
+        }
+        // wayland-client 0.31: dispatch_pending only drains the *already-read*
+        // queue; socket reads happen via prepare_read()/read(). Poll the
+        // guard's connection_fd (create the guard BEFORE polling, per the
+        // library's multi-thread read-sync contract).
+        if let Some(guard) = queue.prepare_read() {
+            let raw = {
+                let fd = guard.connection_fd();
+                <std::os::fd::BorrowedFd as std::os::fd::AsRawFd>::as_raw_fd(&fd)
+            };
+            let mut pfd = libc::pollfd { fd: raw, events: libc::POLLIN, revents: 0 };
+            let r = unsafe { libc::poll(&mut pfd, 1, 20) };
+            if r > 0 {
+                guard.read().map_err(|e| format!("read: {e}"))?;
+            }
+            // Dropping the guard cancels the prepared read otherwise.
         }
         queue.dispatch_pending(&mut state)?;
         match rx.recv_timeout(Duration::from_millis(20)) {

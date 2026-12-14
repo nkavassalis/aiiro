@@ -7,8 +7,7 @@ publish = false
 description = "Minimal xdg-shell client used by the airoo nested integration tier (the house '-m ui' analogue)."
 
 [dependencies]
-wayland-client = "0.31"
+wayland-client = { version = "0.31", default-features = false }
 wayland-protocols = { version = "0.32", features = ["client"] }
-wayland-backend = { version = "0.3", features = ["client_system"] }
 libc = "0.2"
 tempfile = "3"
