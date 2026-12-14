@@ -4,6 +4,19 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### Frame menu painter — original design (2026-12-14, `feat/dynamic-chrome`)
+
+- `aiiro-theme` gained the frame menu: `MenuItem`/`frame_menu_items()`
+  (Move, Size, Minimize, Maximize, Shade, Stick, Above, Below, Close +
+  separator), `draw_menu`, `menu_size`, `hit_test_menu` (painting and
+  hit-testing share row math).
+- **Original design, honestly labeled**: black outline + gray palette +
+  bevels + **italic** Heros (menu text is italic everywhere in the
+  reference), reverse-video selection is the era-standard Motif idiom —
+  NOT IRIX-verified (no menu-open screenshot in `tests/reference/` yet).
+  Goldens `frame_menu[_hover].png`; 2 new pixel tests (10 total).
+- Pressed/hover chrome remain original-but-in-style (documented as such).
+
 ### Phase 2 — SSD engine + 4DWM theme (2026-12-14)
 
 - **`aiiro-theme` crate**: the 4DWM frame painter as pure functions to

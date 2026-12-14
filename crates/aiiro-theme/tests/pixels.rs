@@ -235,3 +235,85 @@ fn glyphs_share_a_baseline_not_bitmap_tops() {
         "g (bottom {g_bot}) must descend below baseline-sitting H (bottom {h_bot})"
     );
 }
+
+// --- Frame menu (original design in the measured language; see the note
+// in lib.rs — reverse-video selection is era-standard, NOT IRIX-verified) --
+
+fn menu_pm(selected: Option<usize>) -> (tiny_skia::Pixmap, u32) {
+    let items = frame_menu_items();
+    let widest = items.iter().map(|i| measure_text(&i.label, MENU_PX)).fold(0f32, f32::max);
+    let (w, _h) = menu_size(&items, widest);
+    (draw_menu(&items, w, selected, None), w)
+}
+
+#[test]
+fn menu_outline_bevel_and_rows() {
+    let (pm, w) = menu_pm(None);
+    let h = pm.height();
+    // Black outline on all sides.
+    assert_eq!(px(&pm, w / 2, 0), (0, 0, 0, 255), "menu top outline");
+    assert_eq!(px(&pm, w / 2, h - 1), (0, 0, 0, 255), "menu bottom outline");
+    assert_eq!(px(&pm, 0, h / 2), (0, 0, 0, 255), "menu left outline");
+    assert_eq!(px(&pm, w - 1, h / 2), (0, 0, 0, 255), "menu right outline");
+    // Menu face is the gray family, not tan.
+    assert_eq!(
+        px(&pm, w - 6, 2 + MENU_PAD_V + MENU_ITEM_H / 2),
+        (MENU_FACE[0], MENU_FACE[1], MENU_FACE[2], 255),
+        "menu face gray"
+    );
+    // Every item label paints ink in its row (Move..Close = rows 0..8).
+    let items = frame_menu_items();
+    for (i, it) in items.iter().enumerate() {
+        if !it.enabled {
+            continue;
+        }
+        let row_y = OUTLINE_PX + MENU_PAD_V + (i as u32) * MENU_ITEM_H;
+        let ink = ((OUTLINE_PX + MENU_PAD)..(OUTLINE_PX + MENU_PAD + 50)).any(|x| {
+            ((row_y + 2)..(row_y + MENU_ITEM_H - 2)).any(|y| {
+                let (r, g, b, a) = px(&pm, x, y);
+                a > 128 && r < 60 && g < 60 && b < 60
+            })
+        });
+        assert!(ink, "item '{}' has no label ink", it.label);
+    }
+    // Separator row: etched pair (shadow then hilite) across the row.
+    let sep_idx = items.iter().position(|i| i.separator_before).expect("separator");
+    let sep_y = OUTLINE_PX + MENU_PAD_V + (sep_idx as u32) * MENU_ITEM_H;
+    assert_eq!(
+        px(&pm, w / 2, sep_y + 3),
+        (MENU_SHADOW[0], MENU_SHADOW[1], MENU_SHADOW[2], 255),
+        "etched separator shadow"
+    );
+    assert_eq!(
+        px(&pm, w / 2, sep_y + 4),
+        (MENU_HILITE[0], MENU_HILITE[1], MENU_HILITE[2], 255),
+        "etched separator hilite"
+    );
+}
+
+#[test]
+fn menu_selected_is_reverse_video_and_hit_tests_agree() {
+    let (pm, w) = menu_pm(Some(2)); // "Minimize"
+    let row_y = OUTLINE_PX + MENU_PAD_V + 2 * MENU_ITEM_H;
+    // Selected row background is black (reverse video) right of the text.
+    assert_eq!(px(&pm, w - 8, row_y + MENU_ITEM_H / 2), (0, 0, 0, 255), "selected reverse video");
+    // White label ink inside the selected row.
+    let white = ((OUTLINE_PX + MENU_PAD)..(OUTLINE_PX + MENU_PAD + 60)).any(|x| {
+        ((row_y + 2)..(row_y + MENU_ITEM_H - 2)).any(|y| {
+            let (r, g, b, _a) = px(&pm, x, y);
+            r > 200 && g > 200 && b > 200
+        })
+    });
+    assert!(white, "selected label is white on black");
+    // Unselected row 0 is normal: black ink on gray.
+    let row0 = OUTLINE_PX + MENU_PAD_V;
+    assert_eq!(px(&pm, w - 8, row0 + MENU_ITEM_H / 2), (MENU_FACE[0], MENU_FACE[1], MENU_FACE[2], 255));
+
+    // hit_test_menu maps y to the same rows the painter used.
+    for i in 0..9usize {
+        let y = OUTLINE_PX + MENU_PAD_V + (i as u32) * MENU_ITEM_H + MENU_ITEM_H / 2;
+        assert_eq!(hit_test_menu(9, w / 2, y, w), Some(i), "row {i}");
+    }
+    assert_eq!(hit_test_menu(9, w / 2, 0, w), None, "outline is not an item");
+    assert_eq!(hit_test_menu(9, 0, row_y, w), None, "left outline is not an item");
+}
