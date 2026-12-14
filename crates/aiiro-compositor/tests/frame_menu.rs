@@ -501,3 +501,74 @@ fn size_grab_grows_via_arrows_and_enter_confirms_escape_restores() {
     );
     end_client(child);
 }
+
+#[test]
+fn super_shift_tab_stopgap_restores_minimized_window() {
+    skip_if_system_lib!();
+    let mut h = Harness::boot();
+    let child = h.spawn_client_opts("iconify", 320, 240, 30, true);
+    let window = wait_for_buffered_window(&mut h, "iconify");
+    h.state
+        .space
+        .map_element(window.clone(), Point::from((300, 300)), true);
+
+    // Minimize via the menu (index 2, Enter activates).
+    assert!(right_click_header(&mut h, &window, 100.0));
+    h.state.menu_key(Keysym::Down, true);
+    h.state.menu_key(Keysym::Down, true);
+    h.state.menu_key(Keysym::Return, true);
+    assert!(!h.state.space.elements().any(|w| w == &window));
+
+    // The stopgap restore (Super+Shift+Tab action) brings it back,
+    // at the same location, focused.
+    h.state.restore_minimized();
+    assert!(
+        h.state.space.elements().any(|w| w == &window),
+        "restore must re-map the window into the Space"
+    );
+    assert_eq!(
+        h.state.space.element_location(&window),
+        Some(Point::from((300, 300))),
+        "restore must use the pre-minimize location"
+    );
+    assert!(!window.decoration_state().minimized);
+    assert!(h.state.minimized_windows.is_empty(), "list must be drained");
+    end_client(child);
+}
+
+#[test]
+fn alt_space_opens_frame_menu_on_focused_window() {
+    skip_if_system_lib!();
+    let mut h = Harness::boot();
+    let child = h.spawn_client_opts("kbdmenu", 320, 240, 30, true);
+    let window = wait_for_buffered_window(&mut h, "kbdmenu");
+    h.state
+        .space
+        .map_element(window.clone(), Point::from((300, 300)), true);
+    let keyboard = h.state.seat.get_keyboard().unwrap();
+    keyboard.set_focus(
+        &mut h.state,
+        Some(aiiro::focus::KeyboardFocusTarget::Window(window.0.clone())),
+        SERIAL_COUNTER.next_serial(),
+    );
+
+    h.state.open_frame_menu_for_focused();
+    assert!(h.state.frame_menu_open(), "Alt+space must open the menu");
+    {
+        let m = h.state.frame_menu.borrow();
+        let m = m.as_ref().unwrap();
+        assert_eq!(m.window, window, "menu must belong to the focused window");
+        // Anchored under the header bar.
+        assert!(m.pos.y >= 300.0 - aiiro_theme::TOP_CHROME as f64);
+    }
+
+    // And keyboard navigation works from this entry point too.
+    h.state.menu_key(Keysym::Down, true);
+    h.state.menu_key(Keysym::Down, true);
+    h.state.menu_key(Keysym::Return, true);
+    assert!(
+        !h.state.space.elements().any(|w| w == &window),
+        "menu must be fully keyboard-operable"
+    );
+    end_client(child);
+}

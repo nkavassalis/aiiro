@@ -36,6 +36,22 @@ cargo run -p aiiro-compositor -- --x11   # nested dev backend (X11 window)
 The primary bare-metal (DRM/GBM) session target is wired in a later phase; until
 then the X11 backend is the way to see it run.
 
+## Controls (current)
+
+| Input | Action |
+|---|---|
+| Click | focus + raise |
+| Super+left-drag | move window (4DWM drag-anywhere) |
+| Super+right-drag | resize from bottom-right |
+| **Right-click frame** | frame menu (Move, Size, Minimize, Maximize, Shade, Stick, Above, Below, Close) |
+| Alt+space | frame menu on focused window (Motif idiom — our convenience, not a 4DWM reference) |
+| menu: ↑/↓, Enter, Esc | navigate / activate / dismiss |
+| grab: arrows / Shift+arrows | nudge 1 px / 10 px (coarse step ours) |
+| grab: Enter or click / Esc | confirm / restore grab-start geometry |
+| Super+Tab | cycle windows (MRU) |
+| Super+Shift+Tab | restore most-recently-minimized (**stopgap** — Phase 5 Front Panel is the 4DWM way) |
+| Super+q | quit |
+
 ## Testing
 
 ```sh

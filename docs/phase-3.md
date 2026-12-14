@@ -72,9 +72,21 @@ Harness scar: the per-test runtime dir name must stay short — the
 Wayland socket path must fit `SUN_LEN` (~108 bytes); full test names
 broke every boot with `path must be shorter than SUN_LEN`.
 
+## 2026-12-14 — Keyboard ops + minimize stopgap
+
+- Alt+space -> frame menu on the focused window (Motif idiom; ORIGINAL,
+  no reference). Menu is fully keyboard-operable.
+- Super+Shift+Tab -> restore most-recently-minimized (STOPGAP until the
+  Phase-5 Front Panel). Binding order matters: the shift branch must be
+  checked before logo+Tab (same keysym) or Super+Tab eats it.
+- Minimized windows are UNMAPPED and the Space only holds mapped
+  elements, so they live in `AnvilState::minimized_windows` with
+  `minimized_loc` + `minimized_at` (most-recent-first restore). Dead
+  entries are reaped lazily via `IsAlive`.
+
 ### Test coverage added
 
-`tests/frame_menu.rs` (10 nested tests; +3 for grabs: arrows+Escape
+`tests/frame_menu.rs` (12 nested tests; +3 grabs, +2 keyboard ops: arrows+Escape
 restore, drag+click-confirm, size-grow+Enter+Escape-restores-grab-start): open-on-right-click + menu
 pixels (outline + silver face, unselected row), client-area right-click
 does NOT open, keyboard nav → Minimize unmaps, Close exits the client,

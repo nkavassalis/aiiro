@@ -22,7 +22,11 @@ pub struct WindowState {
     pub is_ssd: bool,
     pub header_bar: HeaderBar,
     /// Iconified to the (Phase-5) Front Panel: unmapped, not rendered.
+    /// `minimized_loc` + `minimized_at` let the Super+Shift+Tab stopgap
+    /// (and the future panel) restore it where it was, most-recent-first.
     pub minimized: bool,
+    pub minimized_loc: Option<Point<i32, Logical>>,
+    pub minimized_at: u64,
     /// Roll-up: frame chrome only, client contents hidden.
     pub shaded: bool,
     /// Stays on all workspaces (state until Phase 4 workspaces exist).
@@ -290,6 +294,8 @@ impl WindowElement {
                     maximize_button: SolidColorBuffer::default(),
                 },
                 minimized: false,
+                minimized_loc: None,
+                minimized_at: 0,
                 shaded: false,
                 stuck: false,
                 above: false,
