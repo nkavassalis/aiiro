@@ -1,4 +1,8 @@
-# airoo — plan
+# airoo (藍色) — plan
+
+**Naming convention (Nick, 2026-12-14):** the project's display name is
+**aiiro (藍色)** — "blue", for the Indigo era. Use it in README/docs titles and
+prose; keep `aiiro` alone for the repo name, crate/binary names, paths, and code.
 
 **What it is.** A native-Rust Wayland compositor that reproduces the look and feel of
 SGI's 4DWM (the IRIX 4D Window Manager) on a modern Linux desktop. Not an emulator,

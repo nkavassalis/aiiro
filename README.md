@@ -1,0 +1,50 @@
+# airoo (藍色)
+
+*A 4DWM-style Wayland compositor in native Rust — the beveled-gray look of SGI's
+4D Window Manager on a modern Linux desktop.*
+
+`aiiro (藍色)` means "blue" — a nod to the Indigo-era machines whose window manager
+this recreates. It is **not** an IRIX emulator: it is a real, modern Wayland
+compositor (built on [Smithay](https://smithay.github.io/)) whose decorations,
+window operations, and overall feel are a careful re-creation of 4DWM — server-side
+frames with 2px bevels, stippled inactive title bars, the Motif-style frame menu
+(Move, Size, Minimize, Maximize, Shade, Stick, Above, Below, Close), and the Front
+Panel.
+
+**Status: early development.** Phase 0 (compositor skeleton) is in progress; see
+[PLAN.md](PLAN.md) for the full roadmap. There is no usable release yet.
+
+## What it is / is not
+
+| It is | It is not |
+|---|---|
+| A Wayland compositor (like Sway, but stacking, not tiling) | An IRIX or X11 emulator |
+| Native Rust, no C runtime deps beyond system libs | A Motif toolkit reimplementation |
+| Server-side decorations drawn by the compositor, 4DWM-style | A theme for an existing compositor |
+| Stacking/overlapping window management, click-to-focus | A tiling WM |
+| A from-scratch re-creation of the 4DWM look | Shipping any SGI/IRIX assets (see PLAN.md) |
+
+## Building (development notes — subject to change)
+
+Requires a recent Rust toolchain (1.80+) and Wayland/X11 development libraries.
+
+```sh
+cargo build                 # workspace
+cargo run -p airoo-compositor -- --x11   # nested dev backend (X11 window)
+```
+
+The primary bare-metal (DRM/GBM) session target is wired in a later phase; until
+then the X11 backend is the way to see it run.
+
+## Testing
+
+```sh
+cargo test                  # hermetic tier: theme pixels, config, protocol codec
+```
+
+A nested-compositor integration tier (real clients against a running airoo) lands
+with phase 1; see PLAN.md §6.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

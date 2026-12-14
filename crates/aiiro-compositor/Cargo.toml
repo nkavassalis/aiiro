@@ -1,0 +1,60 @@
+[package]
+name = "aiiro-compositor"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "aiiro: a 4DWM-styled Wayland compositor (Smithay-based). This crate started as smithay's anvil example (tag v0.7.0, MIT) and is being reshaped into the airoo compositor."
+
+[lib]
+name = "aiiro"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aiiro-compositor"
+path = "src/main.rs"
+
+[dependencies]
+bitflags = "2"
+rand = "0.8"
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+thiserror = "1"
+xkbcommon = "0.8.0"
+profiling = "1.0"
+
+# Kept for the future tty/udev backend (phase 7) and debug tooling; not in default features.
+smithay-drm-extras = { version = "0.1", optional = true }
+fps_ticker = { version = "1.0.0", optional = true }
+image = { version = "0.25.1", default-features = false, optional = true, features = ["png"] }
+xcursor = { version = "0.3.3", optional = true }
+
+[dependencies.smithay]
+workspace = true
+
+[dependencies.x11rb]
+version = "0.13.0"
+default-features = false
+features = ["composite"]
+optional = true
+
+[features]
+default = ["egl", "x11"]
+egl = ["smithay/use_system_lib", "smithay/backend_egl"]
+# Nested/dev backend: airoo renders into an X11 window (Xvfb in CI/tests).
+x11 = ["smithay/backend_x11", "x11rb", "smithay/renderer_gl", "smithay/backend_vulkan"]
+# Phase 7 (DGX Spark bare metal):
+udev = [
+    "smithay-drm-extras",
+    "smithay/backend_libinput",
+    "smithay/backend_udev",
+    "smithay/backend_drm",
+    "smithay/backend_gbm",
+    "smithay/backend_egl",
+    "smithay/renderer_gl",
+    "smithay/renderer_multi",
+    "xcursor",
+]
+# Phase 6:
+xwayland = ["smithay/xwayland", "x11rb", "smithay/x11rb_event_source", "xcursor"]
+debug = ["fps_ticker", "image/png"]
