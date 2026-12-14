@@ -364,3 +364,140 @@ fn above_below_change_stacking_order() {
     end_client(a);
     end_client(b);
 }
+
+// --- Interactive Move / Size (4DWM menu-driven grabs) --------------------
+
+fn open_grab(h: &mut Harness, window: &WindowElement, item_index: usize) {
+    assert!(right_click_header(h, window, 100.0));
+    for _ in 0..item_index {
+        h.state.menu_key(Keysym::Down, true);
+    }
+    h.state.menu_key(Keysym::Return, true);
+    assert!(h.state.interactive_grab.is_some(), "grab must start");
+}
+
+#[test]
+fn move_grab_arrows_nudge_and_escape_restores() {
+    skip_if_system_lib!();
+    let mut h = Harness::boot();
+    let child = h.spawn_client_opts("moveme", 320, 240, 30, true);
+    let window = wait_for_buffered_window(&mut h, "moveme");
+    h.state
+        .space
+        .map_element(window.clone(), Point::from((300, 300)), true);
+
+    open_grab(&mut h, &window, 0); // Move (index 0)
+
+    // Five Down presses nudge 5 px (1 px step).
+    for _ in 0..5 {
+        h.state.interactive_grab_key(Keysym::Down, false, true);
+    }
+    assert_eq!(
+        h.state.space.element_location(&window),
+        Some(Point::from((300, 305))),
+        "arrow must nudge the window 1 px per press"
+    );
+    // Shift+Left: 10 px coarse step.
+    h.state.interactive_grab_key(Keysym::Left, true, true);
+    assert_eq!(
+        h.state.space.element_location(&window),
+        Some(Point::from((290, 305))),
+        "Shift+arrow must nudge 10 px"
+    );
+    // Escape restores the original location and ends the grab.
+    h.state.interactive_grab_key(Keysym::Escape, false, true);
+    assert_eq!(
+        h.state.space.element_location(&window),
+        Some(Point::from((300, 300))),
+        "Escape must restore the pre-grab location"
+    );
+    assert!(h.state.interactive_grab.is_none());
+    end_client(child);
+}
+
+#[test]
+fn move_grab_pointer_drag_and_click_confirms() {
+    skip_if_system_lib!();
+    let mut h = Harness::boot();
+    let child = h.spawn_client_opts("dragme", 320, 240, 30, true);
+    let window = wait_for_buffered_window(&mut h, "dragme");
+    h.state
+        .space
+        .map_element(window.clone(), Point::from((300, 300)), true);
+
+    open_grab(&mut h, &window, 0); // Move
+    let origin = h.state.interactive_grab.as_ref().unwrap().pointer_origin;
+
+    // Drag: window follows the pointer delta.
+    assert!(h.state.interactive_grab_motion(origin + Point::from((50.0, 40.0))));
+    assert_eq!(
+        h.state.space.element_location(&window),
+        Some(Point::from((350, 340))),
+        "window must follow the pointer"
+    );
+    // Click confirms; position sticks.
+    assert!(h.state.interactive_grab_button());
+    assert!(h.state.interactive_grab.is_none(), "click must confirm");
+    assert_eq!(h.state.space.element_location(&window), Some(Point::from((350, 340))));
+    // Motion after confirming no longer drags.
+    assert!(!h.state.interactive_grab_motion(origin + Point::from((500.0, 500.0))));
+    assert_eq!(h.state.space.element_location(&window), Some(Point::from((350, 340))));
+    end_client(child);
+}
+
+#[test]
+fn size_grab_grows_via_arrows_and_enter_confirms_escape_restores() {
+    skip_if_system_lib!();
+    let mut h = Harness::boot();
+    let child = h.spawn_client_opts("sizeme", 320, 240, 30, true);
+    let window = wait_for_buffered_window(&mut h, "sizeme");
+    h.state
+        .space
+        .map_element(window.clone(), Point::from((300, 300)), true);
+
+    open_grab(&mut h, &window, 1); // Size (index 1)
+    let toplevel = window.0.toplevel().unwrap().clone();
+
+    // Shift+Right x5 = +50 width via coarse arrow steps.
+    for _ in 0..5 {
+        h.state.interactive_grab_key(Keysym::Right, true, true);
+    }
+    // current_state() reflects the last ACKed configure — pump so the
+    // testclient can ack (it behaves like a real toolkit).
+    h.pump_until(std::time::Duration::from_secs(5), |_h| {
+        window
+            .0
+            .toplevel()
+            .is_some_and(|t| t.current_state().size == Some((370, 240).into()))
+    });
+    assert_eq!(
+        toplevel.current_state().size,
+        Some((370, 240).into()),
+        "Size grab must configure the new size"
+    );
+    // Enter confirms.
+    h.state.interactive_grab_key(Keysym::Return, false, true);
+    assert!(h.state.interactive_grab.is_none(), "Enter must confirm");
+
+    // A second Size grab starts from the CONFIRMED 370; grow, Escape ->
+    // back to that grab's own start size (4DWM restores the geometry as
+    // it was when the grab began, not the original spawn size).
+    open_grab(&mut h, &window, 1);
+    let origin = h.state.interactive_grab.as_ref().unwrap().pointer_origin;
+    h.state.interactive_grab_motion(origin + Point::from((60.0, 0.0)));
+    h.state.interactive_grab_key(Keysym::Escape, false, true);
+    assert!(h.state.interactive_grab.is_none());
+    // The restore configure must reach the client (it re-acks); pump.
+    h.pump_until(std::time::Duration::from_secs(5), |_h| {
+        window
+            .0
+            .toplevel()
+            .is_some_and(|t| t.current_state().size == Some((370, 240).into()))
+    });
+    assert_eq!(
+        toplevel.current_state().size,
+        Some((370, 240).into()),
+        "Escape must restore the size as of grab start"
+    );
+    end_client(child);
+}

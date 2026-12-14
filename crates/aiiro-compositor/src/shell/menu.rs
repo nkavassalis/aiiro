@@ -15,10 +15,12 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 
 use smithay::wayland::shell::xdg::XdgShellHandler;
 
+use smithay::utils::{Logical, Point, Size};
+
 use smithay::{
     desktop::WindowSurface,
     input::keyboard::Keysym,
-    utils::{Logical, Point, SERIAL_COUNTER},
+    utils::SERIAL_COUNTER,
 };
 
 use super::WindowElement;
@@ -38,6 +40,44 @@ pub struct FrameMenuState {
 
 /// BTN_RIGHT (Linux input-event-codes).
 pub const BTN_RIGHT: u32 = 273;
+
+/// Which 4DWM interactive grab is running (activated from the frame
+/// menu; pointer motion AND arrow keys drive it — the "very 4DWM must
+/// feel right" item from PLAN §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrabKind {
+    Move,
+    Size,
+}
+
+/// Compositor-side interactive grab started by the frame menu's Move /
+/// Size. Unlike the Super+drag grabs this is NOT a pointer grab: 4DWM's
+/// menu-driven Move/Size is modal keyboard+pointer interaction that
+/// begins without a fresh button serial (keyboard Enter activates the
+/// menu item), so we run it from compositor state instead.
+///
+/// Motion: the window follows the pointer delta. Arrows nudge (1 px,
+/// Shift+arrow 10 px). Enter or a click confirms; Escape restores the
+/// original geometry.
+#[derive(Debug, Clone)]
+pub struct InteractiveGrab {
+    pub window: WindowElement,
+    pub kind: GrabKind,
+    pub pointer_origin: Point<f64, Logical>,
+    pub start_loc: Point<i32, Logical>,
+    pub start_size: Size<i32, Logical>,
+    /// Accumulated arrow-key deltas. MUST live here, not in the
+    /// toplevel's `current_state`: that only advances on client ACK, so
+    /// consecutive arrow presses before a pump collapsed onto each other
+    /// (5 presses produced one 10-px step).
+    pub arrow_dx: i32,
+    pub arrow_dy: i32,
+}
+
+/// Arrow step in pixels (4DWM nudged by one pixel; Shift is our
+/// documented coarse step — no reference for the coarse value).
+pub const GRAB_STEP: i32 = 1;
+pub const GRAB_STEP_COARSE: i32 = 10;
 
 impl<BackendData: Backend + 'static> AnvilState<BackendData> {
     /// Open the frame menu for `window` with its top-left at `at`
@@ -236,11 +276,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 window.decoration_state().above = false;
                 window.decoration_state().below = true;
             }
-            "Move" | "Size" => {
-                // Interactive pointer/arrow grabs are the next commit on
-                // this branch (4DWM's signature interaction).
-                tracing::debug!(label, "frame menu action not yet implemented");
-            }
+            "Move" => self.start_interactive_grab(window, GrabKind::Move),
+            "Size" => self.start_interactive_grab(window, GrabKind::Size),
             other => tracing::debug!(other, "unknown frame menu item"),
         }
         // Move keyboard focus to the next visible window if the target
@@ -262,4 +299,155 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             self.backend_data.reset_buffers(&output);
         }
     }
+
+    // -- Interactive Move / Size (4DWM menu-driven grabs) ----------------
+
+    /// Start the modal Move or Size grab on `window`. `pointer_origin` is
+    /// the current pointer position (call OUTSIDE pointer-target
+    /// dispatch — see the pointer-dispatch scars in AGENTS.md).
+    pub fn start_interactive_grab(&mut self, window: &WindowElement, kind: GrabKind) {
+        let Some(loc) = self.space.element_location(window) else {
+            return;
+        };
+        let size = window.0.geometry().size;
+        self.interactive_grab = Some(InteractiveGrab {
+            window: window.clone(),
+            kind,
+            pointer_origin: self.pointer.current_location(),
+            start_loc: loc,
+            start_size: size,
+            arrow_dx: 0,
+            arrow_dy: 0,
+        });
+        tracing::debug!(?kind, "interactive grab started");
+    }
+
+    /// Pointer motion during an interactive grab: the window follows the
+    /// delta. Returns true when the event was consumed.
+    pub fn interactive_grab_motion(&mut self, loc: Point<f64, Logical>) -> bool {
+        let Some(grab) = self.interactive_grab.clone() else {
+            return false;
+        };
+        let dx = (loc.x - grab.pointer_origin.x).round() as i32 + grab.arrow_dx;
+        let dy = (loc.y - grab.pointer_origin.y).round() as i32 + grab.arrow_dy;
+        match grab.kind {
+            GrabKind::Move => {
+                let new_loc = Point::from((grab.start_loc.x + dx, grab.start_loc.y + dy));
+                self.space.map_element(grab.window.clone(), new_loc, false);
+            }
+            GrabKind::Size => {
+                self.grab_resize(&grab, dx, dy);
+            }
+        }
+        for output in self.space.outputs().cloned().collect::<Vec<_>>() {
+            self.backend_data.reset_buffers(&output);
+        }
+        true
+    }
+
+    /// Key during an interactive grab. Modal: every key is consumed.
+    /// Arrows nudge (1 px, Shift 10 px), Enter confirms, Escape cancels.
+    pub fn interactive_grab_key(&mut self, keysym: Keysym, shift: bool, pressed: bool) -> bool {
+        if self.interactive_grab.is_none() {
+            return false;
+        }
+        if !pressed {
+            return true;
+        }
+        let step = if shift { GRAB_STEP_COARSE } else { GRAB_STEP };
+        let (dx, dy) = match keysym {
+            Keysym::Left => (-step, 0),
+            Keysym::Right => (step, 0),
+            Keysym::Up => (0, -step),
+            Keysym::Down => (0, step),
+            Keysym::Return | Keysym::KP_Enter => {
+                self.interactive_grab = None;
+                return true;
+            }
+            Keysym::Escape => return self.finish_interactive_grab(true),
+            _ => (0, 0), // modal: swallowed
+        };
+        if dx != 0 || dy != 0 {
+            let grab = self.interactive_grab.as_mut().expect("checked above");
+            grab.arrow_dx += dx;
+            grab.arrow_dy += dy;
+            let (adx, ady) = (grab.arrow_dx, grab.arrow_dy);
+            let kind = grab.kind;
+            let window = grab.window.clone();
+            match kind {
+                GrabKind::Move => {
+                    let new_loc = Point::from((grab.start_loc.x + adx, grab.start_loc.y + ady));
+                    self.space.map_element(window, new_loc, false);
+                }
+                GrabKind::Size => {
+                    let Some(toplevel) = window.0.toplevel() else {
+                        return true;
+                    };
+                    let new_size =
+                        Size::from(((grab.start_size.w + adx).max(50), (grab.start_size.h + ady).max(50)));
+                    toplevel.with_pending_state(|state| {
+                        state.size = Some(new_size);
+                    });
+                    toplevel.send_pending_configure();
+                }
+            }
+            for output in self.space.outputs().cloned().collect::<Vec<_>>() {
+                self.backend_data.reset_buffers(&output);
+            }
+        }
+        true
+    }
+
+    /// Button press during an interactive grab confirms it (4DWM: click
+    /// to drop). Returns true when consumed.
+    pub fn interactive_grab_button(&mut self) -> bool {
+        if self.interactive_grab.is_some() {
+            self.interactive_grab = None;
+            return true;
+        }
+        false
+    }
+
+    /// Cancel: restore the geometry captured at grab start.
+    fn finish_interactive_grab(&mut self, cancel: bool) -> bool {
+        let Some(grab) = self.interactive_grab.take() else {
+            return false;
+        };
+        if cancel {
+            match grab.kind {
+                GrabKind::Move => {
+                    self.space.map_element(grab.window.clone(), grab.start_loc, false);
+                }
+                GrabKind::Size => {
+                    if let Some(toplevel) = grab.window.0.toplevel() {
+                        toplevel.with_pending_state(|state| {
+                            state.size = Some(grab.start_size);
+                        });
+                        toplevel.send_pending_configure();
+                    }
+                }
+            }
+        }
+        for output in self.space.outputs().cloned().collect::<Vec<_>>() {
+            self.backend_data.reset_buffers(&output);
+        }
+        true
+    }
+
+    /// Size grab: bottom-right corner follows the pointer delta from the
+    /// grab origin (4DWM's corner-grip semantics, like Super+right-drag).
+    fn grab_resize(&mut self, grab: &InteractiveGrab, dx: i32, dy: i32) {
+        let Some(toplevel) = grab.window.0.toplevel() else {
+            return;
+        };
+        let new_size = Size::from((
+            (grab.start_size.w + dx).max(50),
+            (grab.start_size.h + dy).max(50),
+        ));
+        toplevel.with_pending_state(|state| {
+            state.size = Some(new_size);
+        });
+        toplevel.send_pending_configure();
+    }
+
 }
