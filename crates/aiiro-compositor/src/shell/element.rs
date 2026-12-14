@@ -193,9 +193,44 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for SSD {
         data: &mut AnvilState<BackendData>,
         event: &ButtonEvent,
     ) {
-        let mut state = self.0.decoration_state();
-        if state.is_ssd {
-            state.header_bar.clicked(seat, data, &self.0, event.serial);
+        // NOTE the explicit scope: the WindowState RefCell must NOT be
+        // borrowed while open_frame_menu/clicked re-enter (they take their
+        // own decoration_state() borrows; holding ours across the call is
+        // a BorrowMutError — which inside smithay's pointer internals
+        // surfaced as a HANG, not a panic, in the nested tier).
+        // The pointer position here MUST come from the SSD's own tracked
+        // `pointer_loc` (set by enter/motion): calling
+        // `data.pointer.current_location()` from inside a PointerTarget
+        // handler self-deadlocks — smithay's `PointerHandle::button` holds
+        // the pointer's inner mutex across dispatch, and `current_location`
+        // locks the same mutex (observed as a silent HANG, not a panic).
+        let (is_ssd, pointer_loc) = {
+            let state = self.0.decoration_state();
+            (state.is_ssd, state.header_bar.pointer_loc)
+        };
+        if is_ssd {
+            // 4DWM: right-click on the frame opens the frame menu at the
+            // pointer (the canonical interaction). Only the header bar
+            // region counts as "the frame" for this.
+            let on_header = event.state == smithay::backend::input::ButtonState::Pressed
+                && event.button == crate::shell::BTN_RIGHT
+                && pointer_loc.is_some_and(|p| p.y < super::HEADER_BAR_HEIGHT as f64);
+            if on_header {
+                let at = data
+                    .space
+                    .element_location(&self.0)
+                    .map(|loc| {
+                        let p = pointer_loc.unwrap();
+                        smithay::utils::Point::from((
+                            loc.x as f64 + p.x,
+                            loc.y as f64 + p.y,
+                        ))
+                    })
+                    .unwrap_or_default();
+                data.open_frame_menu(&self.0, at);
+                return;
+            }
+            self.0.decoration_state().header_bar.clicked(seat, data, &self.0, event.serial);
         }
     }
     fn axis(

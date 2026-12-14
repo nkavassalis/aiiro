@@ -21,6 +21,15 @@ use super::WindowElement;
 pub struct WindowState {
     pub is_ssd: bool,
     pub header_bar: HeaderBar,
+    /// Iconified to the (Phase-5) Front Panel: unmapped, not rendered.
+    pub minimized: bool,
+    /// Roll-up: frame chrome only, client contents hidden.
+    pub shaded: bool,
+    /// Stays on all workspaces (state until Phase 4 workspaces exist).
+    pub stuck: bool,
+    /// Stacking preferences set via the frame menu Above/Below.
+    pub above: bool,
+    pub below: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -280,6 +289,11 @@ impl WindowElement {
                     close_button: SolidColorBuffer::default(),
                     maximize_button: SolidColorBuffer::default(),
                 },
+                minimized: false,
+                shaded: false,
+                stuck: false,
+                above: false,
+                below: false,
             })
         });
 
