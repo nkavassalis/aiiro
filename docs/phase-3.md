@@ -51,9 +51,31 @@ the state machine (`FrameMenuState`), modal input routing, and actions.
    in one binary raced (`PermissionDenied`, lost sockets). `boot()` now
    takes a boot lock and gives each thread a unique runtime dir.
 
+## 2026-12-14 — Interactive Move / Size (the "very 4DWM" interaction)
+
+Menu Move/Size now start modal compositor-side grabs: pointer motion
+drags the window (Move) or the bottom-right corner (Size); arrow keys
+nudge 1 px (Shift 10 px — our choice, no reference); Enter or click
+confirms; Escape restores the geometry **as of grab start**.
+
+Not pointer grabs: keyboard-Enter menu activation has no button serial
+to grant one, and 4DWM's grab is keyboard+pointer hybrid anyway. State
+machine in `shell/menu.rs` (`InteractiveGrab`), hooks in
+`input_handler` (motion/button/key all consumed while active, same
+modal pattern as the menu).
+
+Scar: arrow deltas must accumulate in the grab struct — toplevel
+`current_state().size` only advances on client ACK, so five presses
+before a pump collapsed into one resize step.
+
+Harness scar: the per-test runtime dir name must stay short — the
+Wayland socket path must fit `SUN_LEN` (~108 bytes); full test names
+broke every boot with `path must be shorter than SUN_LEN`.
+
 ### Test coverage added
 
-`tests/frame_menu.rs` (7 nested tests): open-on-right-click + menu
+`tests/frame_menu.rs` (10 nested tests; +3 for grabs: arrows+Escape
+restore, drag+click-confirm, size-grow+Enter+Escape-restores-grab-start): open-on-right-click + menu
 pixels (outline + silver face, unselected row), client-area right-click
 does NOT open, keyboard nav → Minimize unmaps, Close exits the client,
 Escape and outside-release dismiss without acting, pointer motion

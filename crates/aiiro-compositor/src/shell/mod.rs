@@ -50,7 +50,7 @@ mod grabs;
 pub(crate) mod ssd;
 pub use self::ssd::HEADER_BAR_HEIGHT;
 pub mod menu;
-pub use self::menu::{FrameMenuState, BTN_RIGHT};
+pub use self::menu::{FrameMenuState, GrabKind, InteractiveGrab, BTN_RIGHT};
 #[cfg(feature = "xwayland")]
 mod x11;
 mod xdg;

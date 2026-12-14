@@ -164,6 +164,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     // input-related fields
     /// The open frame menu (compositor-owned, modal while set).
     pub frame_menu: RefCell<Option<crate::shell::FrameMenuState>>,
+    /// The 4DWM menu-driven Move/Size grab (modal, one at a time).
+    pub interactive_grab: Option<crate::shell::InteractiveGrab>,
     pub suppressed_keys: Vec<Keysym>,
     pub cursor_status: CursorImageStatus,
     pub seat_name: String,
@@ -770,6 +772,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             commit_timing_manager_state,
             dnd_icon: None,
             frame_menu: RefCell::new(None),
+            interactive_grab: None,
             suppressed_keys: Vec::new(),
             cursor_status: CursorImageStatus::default_named(),
             seat_name,

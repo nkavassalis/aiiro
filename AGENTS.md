@@ -40,8 +40,10 @@ crates/aiiro-theme/          4DWM theme: tokens + SSD frame painter — pure fun
                              tan/gray bars, two buttons, baseline-correct italic,
                              frame menu, determinism
   shell/menu.rs              frame menu state machine: modal input routing,
-                             actions; Move/Size intentionally stubs until
-                             the interactive-grab commit
+                             actions, AND the interactive Move/Size grabs
+                             (arrow deltas live in InteractiveGrab, not in
+                             toplevel current_state — that only advances
+                             on client ACK)
   src/lib.rs (menu section)  frame menu painter — face #C0C0C0 MEASURED from
                              tests/reference/video-Dr6ShfOED1o-*.png; reverse-
                              video selection is era-standard Motif idiom, NOT
@@ -255,8 +257,10 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
   directly in tests — real key injection through the seat (needs a real
   keyboard device / `KeyboardHandle::input` with a keymap) is untested
   on this box. Same known gap as all other keyboard paths.
-- Move/Size frame-menu items are deliberate stubs (debug log) until the
-  interactive-grab commit lands on this branch.
+- Interactive Move/Size: the 1 px arrow step matches 4DWM's pixel nudge;
+  the Shift coarse step (10 px) is our invention (no reference). Grab
+  confirm-on-click and Escape-restores-grab-start are era-consistent
+  but unmeasured (no capture shows the grab itself).
 
 ## Do-not-touch list
 
@@ -288,6 +292,10 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
   the compositor** (`open_frame_menu`, `header_bar.clicked`, …). A
   `RefCell` double-borrow inside pointer dispatch also manifested as a
   hang, not a panic. Scope the borrow, then call.
+- **Interactive-grab arrow deltas must accumulate in `InteractiveGrab`.**
+  Reading the toplevel's `current_state().size` between presses is wrong:
+  it only advances when the client ACKs, so presses before a pump
+  collapse onto each other (observed: 5 arrow presses = 1 resize).
 - `Space` only sorts by `z_index` **on insert**. After
   `override_z_index`, force a re-sort with `raise_element(w, false)`
   (remove + insert), or the stacking order silently stays stale.

@@ -4,6 +4,27 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### Interactive Move / Size grabs — 4DWM's signature interaction (2026-12-14, `feat/interactive-grabs`)
+
+- Frame-menu **Move** and **Size** are live (no longer stubs). Modal
+  compositor-side grabs (not pointer grabs — menu activation via keyboard
+  Enter has no button serial): pointer motion drags the window / bottom-
+  right corner; **arrow keys nudge 1 px, Shift+arrow 10 px** (the coarse
+  step is our choice — no reference); Enter or click confirms; Escape
+  restores the geometry **as of grab start** (4DWM semantics), not the
+  spawn geometry.
+- Arrow deltas accumulate in `InteractiveGrab` — reading the toplevel's
+  `current_state` between presses collapsed them (it only advances on
+  client ACK; five presses produced one step).
+- Input routing: the grab consumes pointer motion/buttons and all keys
+  while active (same modal pattern as the menu).
+- 3 new nested tests (frame_menu tier now 10): arrows+Escape restore,
+  pointer drag + click-confirm, Size grow via coarse arrows + Enter
+  confirm + Escape-restores-grab-start-size.
+- Harness scar: the unique runtime-dir name must stay SHORT — the
+  Wayland socket path must fit `SUN_LEN` (~108 B); full test names
+  overflowed it.
+
 ### Frame menu operations — Phase 3 begins (2026-12-14, `feat/frame-menu`)
 
 - Right-click the SSD frame opens the 4DWM frame menu at the pointer

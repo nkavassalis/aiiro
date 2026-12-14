@@ -190,6 +190,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     data.menu_key(keysym, state == KeyState::Pressed);
                     return FilterResult::Intercept(KeyAction::None);
                 }
+                // Interactive Move/Size grab is modal too: arrows nudge,
+                // Return confirms, Escape restores.
+                if data.interactive_grab.is_some() {
+                    data.interactive_grab_key(
+                        keysym,
+                        modifiers.shift,
+                        state == KeyState::Pressed,
+                    );
+                    return FilterResult::Intercept(KeyAction::None);
+                }
 
                 debug!(
                     ?state,
@@ -878,7 +888,15 @@ impl AnvilState<UdevData> {
 
         // Frame menu open: motion only moves the menu selection.
         if self.menu_pointer_motion(pointer_location) {
-            self.pointer.frame(self);
+            let pointer = self.pointer.clone();
+            pointer.frame(self);
+            return;
+        }
+        // 4DWM Move/Size interactive grab: motion drags the window /
+        // corner; the client under the pointer sees nothing.
+        if self.interactive_grab_motion(pointer_location) {
+            let pointer = self.pointer.clone();
+            pointer.frame(self);
             return;
         }
 

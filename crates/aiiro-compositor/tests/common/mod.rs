@@ -53,21 +53,27 @@ impl Harness {
         // Unique per TEST THREAD (the harness runs tests as threads of one
         // process — a pid-only name raced: one test's remove_dir_all deleted
         // another's live socket dir -> ListeningSocketSource PermissionDenied).
+        // Short by necessity: the Wayland socket lives inside this dir and
+        // the whole path must fit SUN_LEN (~108 bytes) — full test names
+        // overflowed it ("path must be shorter than SUN_LEN").
         let unique = std::thread::current()
             .name()
             .unwrap_or("main")
             .rsplit("::")
             .next()
             .unwrap_or("t")
-            .to_string();
+            .chars()
+            .take(6)
+            .collect::<String>();
         let runtime_dir = std::env::temp_dir().join(format!(
-            "aiiro-test-{}-{}-{}",
-            std::process::id(),
+            "ai-{}-{}-{:x}",
+            std::process::id() % 100000,
             unique,
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
+                % 0xFFFF_FFFF
         ));
         std::fs::remove_dir_all(&runtime_dir).ok();
         std::fs::create_dir_all(&runtime_dir).unwrap();
