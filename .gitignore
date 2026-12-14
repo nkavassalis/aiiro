@@ -1,0 +1,5 @@
+/target
+*.png
+!tests/reference/**/*.png
+tests/screenshots/
+.env

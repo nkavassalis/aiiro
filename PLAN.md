@@ -1,0 +1,215 @@
+# airoo — plan
+
+**What it is.** A native-Rust Wayland compositor that reproduces the look and feel of
+SGI's 4DWM (the IRIX 4D Window Manager) on a modern Linux desktop. Not an emulator,
+not X11 — a real Wayland compositor whose *skin and behavior* are 4DWM: beveled gray
+server-side decorations, stippled title bars, the frame-menu window operations, the
+Front Panel, the IRIX feel.
+
+**Mode.** REAL — public GitHub repo (`nkavassalis/aiiro`, pending Nick's org
+confirmation), branch + PR, full gate before any push. Decided 2026-12-14.
+
+---
+
+## 1. The core insight that shapes everything
+
+On X11, 4DWM was a window manager: it owned the frame around every client's window.
+On Wayland there is no "window manager" separate from the compositor — **aiiro *is*
+the compositor**, and it must:
+
+1. **Force server-side decorations.** Most xdg-shell clients do client-side
+   decorations (CSD) and draw their own title bars. airoo advertises the
+   `xdg_decoration_manager_v1` protocol with mode `server_side` and draws the 4DWM
+   frame itself. Clients that ignore the negotiation (some Electron apps) need a
+   per-app override list in config. This is the single biggest fidelity risk in the
+   whole project — everything visual hangs off SSD.
+2. **Draw the frame in software.** The 4DWM look (1–2px bevels, 50% stipple dithers,
+   carved grooves) is trivial for a 2D software canvas and is *identical* whether the
+   output is GPU or CPU. Render decorations with `tiny-skia` (pure-Rust 2D canvas)
+   into a CPU buffer, upload as a texture. No skia, no cairo, no GPU shader deps.
+3. **Behave like a stacking WM.** 4DWM is overlapping/stacking (it predates tiling
+   culture), so airoo is a stacking compositor: click-to-focus, raise, shade, stick.
+   No tiling in v1. That's a deliberate design decision, not an omission.
+
+## 2. Stack
+
+| Layer | Choice | Why / rejected |
+|---|---|---|
+| Compositor framework | **Smithay** (+ start from its `anvil` example) | The only mature pure-Rust Wayland framework; Sway-like compositors are built on it. Rejected: wlroots via bindings (not native Rust), building protocols on `wayland-rust` raw (years of work), Mir/Cosmic stacks (pull their own opinionated shells) |
+| Event loop | `calloop` (comes with Smithay) | — |
+| Rendering | Smithay renderer; decorations via `tiny-skia` CPU canvas | pure Rust, no C dep; the 4DWM look is flat shading + stipple, not gradients |
+| Input | `xkbcommon` crate | house-standard, Smithay-integrated |
+| XWayland | Smithay's **XWL** feature (Xwayland as a child Wayland client) | needed for any app without native Wayland; phase 6, not phase 1 |
+| Config | single TOML file (`~/.config/aiiro/config.toml`) + hot-reload on change | house rule: one config file, deep-merged over defaults |
+| Logging | `tracing` + `tracing-subscriber`, file + stderr | compositor crashes with no terminal attached; logs must go to a file |
+| Tests | `cargo test` hermetic tier + nested-session integration tier (below) | no Playwright here — the "browser tier" equivalent is a nested compositor + scripted Wayland clients |
+| Assets | **recreated from scratch**, never extracted from IRIX | SGI binaries/bitmaps are copyrighted; stipple patterns and icons are re-implemented from screenshots, pixel by pixel, as code-generated patterns |
+
+**New dependencies need Nick's OK** (house rule). The list above is the proposal;
+the big ones are `smithay`, `anvil`, `tiny-skia`, `tracing`, `serde`/`toml`,
+`xkbcommon`, `calloop`.
+
+## 3. What "accurate 4DWM" means — the fidelity checklist
+
+The spec we hold ourselves to, in priority order. (Reference: IRIX 6.x 4Dwm
+screenshots and the 4Dwm Style Manager docs; source of truth is side-by-side
+screenshot diffs, kept in `tests/reference/`.)
+
+**Window frames**
+- Gray base color (IRIX face ≈ `#b3b3b3`), 3D bevels: light top/left, dark
+  bottom/right, 2px outer bevel on all four sides.
+- Active title bar: solid face with raised bevel + title text centered, bold-ish
+  sans (IRIX used a specific font; closest freely-redistributable match, TBD).
+  Inactive: **50% stipple dither** over the face color — the signature look.
+  (Verify against references: which states are stippled vs solid is exactly the
+  kind of detail to get right early.)
+- Frame buttons as small beveled squares: frame/menu button left (the "4D"/SGI
+  logo menu — we draw an original mark, not the SGI logo, for trademark safety),
+  minimize / maximize ("realize") / close right. Pressed state = inverted bevel.
+- Resize handles integrated into the bevel; grab on the frame edge.
+
+**Frame menu** (click the left button — the canonical 4DWM interaction)
+- Motif-style menu, beveled, gray: **Move, Size, Minimize, Maximize, Shade,
+  Stick, Above, Below, Close**, separator, and per-window extras later.
+- Keyboard: `Alt+F3` opens it at the pointer; `Alt+F4` closes.
+- Move/Size enter an interactive grab driven by pointer *or arrows*, Enter/Esc
+  commit/cancel — this is very 4DWM and must feel right.
+
+**Front Panel** (the icon of the whole platform)
+- Persistent panel (wlr-layer-shell, bottom or side), beveled tool buttons with
+  the SGI-era layout: a big "IRIS"-style logo button (original mark) opening the
+  main menu, then tool slots. v1 tools: workspaces/screen list, screen-saver
+  (idle-inhibit + blank), a "Realize/Iconify" window group, load monitor (real
+  `/proc/loadavg` sparkline — the era's Load Meter was real too), and a Quit.
+- Panel is a **separate binary in the workspace** (`aiiro-panel`) speaking
+  layer-shell + a small private airoo-control protocol over a Unix socket —
+  dogfoods the public protocol surface instead of hard-coding the shell.
+
+**Behavioral tells**
+- Click-to-focus with raise; focus-follows-mouse as a config option (IRIX people
+  argue about this — support both, default click).
+- Sticky windows survive workspace switches; shaded windows roll up to title bar.
+- Icon box for minimized windows (4DWM had an IconBox) — v1: a simple beveled
+  grid window, not per-window icon pixmaps.
+- Bell/visual feedback: no audio in v1; frame-flash on urgent instead.
+- Workspaces: 4 virtual desktops, switch via panel + `Super+1..4`.
+
+**Explicitly out of scope for v1:** IRIX Motif widget toolkit emulation, screen
+savers with actual content, Color Editor/Tool Chest app clones, xterm fonts,
+colormaps, audio, multi-GPU hotplug edge cases, HDR.
+
+## 4. Architecture
+
+```
+crates/
+  airoo-core/        # types: geometry, theme tokens, config schema, error types
+  airoo-compositor/  # the compositor binary (smithay/anvil based)
+    src/
+      main.rs        # backend selection (wayland-nested | drm), run loop
+      state.rs       # compositor State: spaces, focus stack, per-toplevel 4DwmState
+      shell/         # xdg-shell handling, toplevel lifecycle, focus, shade/stick
+      decor/         # SSD engine: layout (titlebar/buttons) + tiny-skia painting
+      frame_menu/    # the Motif-style menu: model, painting, pointer/keyboard grab
+      input.rs       # keyboard: keymap, keybindings, compositor shortcuts
+      panel_svc/     # unix-socket control protocol server for airoo-panel
+      render.rs      # output render pass: background, surfaces, decorations
+  airoo-panel/       # Front Panel: layer-shell client + control-protocol client
+  airoo-theme/       # theme tokens: colors, bevel widths, stipple patterns, fonts
+                     # pure data + painting helpers; unit-testable without a display
+  airooctl/          # CLI: query/steer the running compositor (list windows, etc.)
+tests/
+  hermetic/          # cargo tests: theme painting (pixel asserts on tiny-skia
+                     # buffers), config parsing, geometry math, protocol codec
+  nested/            # integration: spawn airoo on the wayland backend inside a
+                     # headless reference compositor, drive real xdg clients
+                     # (weston-headless-run or a tiny rust test compositor),
+                     # assert window list / focus / decoration geometry via
+                     # airooctl + wayland-client test harness
+  reference/         # 4DWM reference screenshots (own captures/scans, gitignored
+                     # if size is an issue) + generated-vs-reference diff tool
+```
+
+Key invariants:
+- **`aiiro-theme` knows nothing about Wayland.** Every visual token (stipple
+  pattern, bevel width, color) is a pure function → pixels → unit-testable with
+  pixel-exact asserts. Fidelity bugs become failing image tests, not vibes.
+- **All client-visible behavior goes through the xdg/layer-shell protocols
+  properly** — no private hacks in the panel; the control socket is additive.
+- **The compositor must be killable from outside at all times** (dashwall rule):
+  it runs nested in tests, never hijacks the session unannounced, and on bare
+  metal ships `Ctrl+Alt+Backspace`-style escape hatch + a safe-mode flag that
+  loads empty config.
+
+## 5. Phases
+
+Each phase ends with something runnable and a green test tier. Estimate is
+rough; phases 1–3 are where the project lives or dies.
+
+| # | Phase | Exit condition |
+|---|---|---|
+| 0 | **Spike** (1–2 days) | `anvil` example runs nested on this box (wayland backend); a test xdg client maps a window. Confirms smithay/anvil versions, dep list, toolchain. Deliverable: `docs/spike-0.md` with exact versions + gotchas |
+| 1 | **Minimal compositor** | xdg-shell toplevels: map, focus (click + Super+Tab), raise, close, move/resize via `Super+drag`. Renders on nested backend. Hermetic tests for state transitions |
+| 2 | **SSD engine + 4DWM theme** | every toplevel framed in 4DWM style: bevels, stipple inactive bars, buttons with hover/pressed states. `aiiro-theme` pixel tests vs reference crops. Side-by-side screenshot review with Nick (one change per iteration, house style) |
+| 3 | **Frame menu + window ops** | Motif frame menu with Move/Size/Minimize/Maximize/Shade/Stick/Above/Below/Close, pointer+keyboard operation, `Alt+F3`/`Alt+F4`. Menu painting tested hermetically; ops tested in nested tier |
+| 4 | **Config + keybindings** | `config.toml` (theme overrides, keybinds, per-app CSD overrides, FFM), hot reload, sane defaults. Schema + fuzz-parse tests |
+| 5 | **Front Panel + workspaces** | `aiiro-panel` layer-shell app, control protocol, 4 workspaces, icon box, load meter. Panel contract tests over the socket |
+| 6 | **XWayland** | XWL wired; xterm + a GTK2-era app run with correct frames (X11 decorations suppressed). Manual checklist — XWayland is its own swamp, isolated late on purpose |
+| 7 | **Bare-metal + polish** | DRM/GBM session (`aiiro.session` in `/usr/share/wayland-sessions`), idle screen blank, cursor theme, logging to file, crash = restore session. First real daily-driver use by Nick |
+| 8 | **Public hardening** | README with screenshots + build instructions (distro deps), CI (cargo test + clippy + fmt on GitHub Actions), issue templates, LICENSE decision (**Apache-2.0 OR MIT**, house default for Rust — confirm), CONTRIBUTING |
+
+## 6. Testing strategy (the house two-tier, translated)
+
+- **Hermetic tier** (`cargo test`, default, seconds): theme pixel asserts (tiny-skia
+  buffer → expected RGBA crops), config fuzz, geometry/bevel math, control-protocol
+  codec round-trips, state machine transitions (focus stack, shade, stick).
+- **Nested integration tier** (`cargo test --test nested`, the `-m ui` analogue):
+  airoo launched with Smithay's *wayland backend* nested inside a headless reference
+  compositor, driven by scripted `wayland-client` test clients that map windows with
+  known geometry; assert via `aiiroctl` + protocol state. Auto-skips (exit 0 + SKIP)
+  when the nested harness binary is missing, same policy as the Playwright tier.
+- **Fidelity diffs**: `cargo run --bin theme-diff` renders each decoration state and
+  diffs against `tests/reference/` crops with a documented per-pixel tolerance.
+  Fidelity regressions are test failures.
+- **What tests cannot prove**: real feel (focus latency, grab responsiveness),
+  XWayland app zoo, DRM on real GPUs. Those go in the AGENTS.md unverified list and
+  get Nick's eyeballs on phase 2/3/7 checkpoints.
+
+## 7. Risks and known hard parts
+
+1. **CSD holdouts** — apps that draw their own decorations regardless. Mitigation:
+   per-app override config; document loudly. This will generate the first GitHub
+   issues.
+2. **Smithay churn** — its API has moved historically; pin exact versions in
+   `Cargo.lock`, record the spike's working versions in `docs/spike-0.md` before
+   anything else.
+3. **This box has no GPU** (`/dev/dri` absent, no systemd) — all dev/test here is
+   nested; DRM path (phase 7) can only be verified on a machine with a GPU. Flag
+   as unverified until Nick runs it on real hardware.
+4. **Trademark/copyright** — no SGI logos, no IRIX bitmaps/fonts/binaries in the
+   repo, ever. Original marks that *evoke* the era. The secret scan gets an extra
+   rule for anything SGI-asset-shaped if we ever script asset generation.
+5. **Keyboard grabs done wrong ruin machines** — the frame-menu and move/size grabs
+   take an exclusive pointer/keyboard grab; a bug there can soft-lock a session.
+   Nested-tier tests for every grab path + the escape hatch (phase 7) are
+   non-negotiable before bare metal (dashwall scar, 2026-12-01).
+6. **Fonts** — an IRIX-metric-matched sans that's freely licensed needs a decision
+   (candidate: a Bitstream Vera/DejaVu-adjacent face; TBD with Nick, phase 2).
+
+## 8. Open questions for Nick (blocking phase 0 only where noted)
+
+1. **Org + name**: `nkavassalis/aiiro`, public? (blocking first push, not phase 0)
+2. **License**: MIT OR Apache-2.0 (dual, Rust-standard) OK? (blocking README/LICENSE, phase 8 — decide early if you care)
+3. **Panel scope creep check**: is the Front Panel in v1 a must (it's the soul of
+   the look) or acceptable at phase 5 as scheduled?
+4. **Font preference** for title bars — any IRIX-memory font you want me to chase a
+   free match for? (phase 2)
+5. Do you have a GPU'd Linux box handy for phase 7, or should the DRM path ship
+   explicitly labelled "unverified on hardware" until you do?
+
+## 9. First concrete next step
+
+Phase 0 spike, in this order:
+1. `cargo init` workspace per §4, add pinned deps, get `anvil`'s example compiling.
+2. Run it nested here (weston headless or smithay's own test harness), map a window.
+3. Write `docs/spike-0.md` with exact crate versions + what broke.
+4. Then phase 1 proper on a `feat/minimal-compositor` branch.
