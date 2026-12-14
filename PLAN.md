@@ -64,8 +64,9 @@ screenshot diffs, kept in `tests/reference/`.)
 **Window frames**
 - Gray base color (IRIX face ≈ `#b3b3b3`), 3D bevels: light top/left, dark
   bottom/right, 2px outer bevel on all four sides.
-- Active title bar: solid face with raised bevel + title text centered, bold-ish
-  sans (IRIX used a specific font; closest freely-redistributable match, TBD).
+- Active title bar: solid face with raised bevel + title text centered, bold weight
+  of the bundled TeX Gyre Heros (IRIX used Bitstream Swiss 721; Heros is the free
+  Helvetica-metric stand-in — see §7.6).
   Inactive: **50% stipple dither** over the face color — the signature look.
   (Verify against references: which states are stippled vs solid is exactly the
   kind of detail to get right early.)
@@ -102,7 +103,8 @@ screenshot diffs, kept in `tests/reference/`.)
 
 **Explicitly out of scope for v1:** IRIX Motif widget toolkit emulation, screen
 savers with actual content, Color Editor/Tool Chest app clones, xterm fonts,
-colormaps, audio, multi-GPU hotplug edge cases, HDR.
+colormaps, audio, multi-GPU hotplug edge cases, HDR. **Post-v1 roadmap:**
+handcrafted bitmap title font toggle (§7.6).
 
 ## 4. Architecture
 
@@ -201,16 +203,23 @@ rough; phases 1–3 are where the project lives or dies.
    take an exclusive pointer/keyboard grab; a bug there can soft-lock a session.
    Nested-tier tests for every grab path + the escape hatch (phase 7) are
    non-negotiable before bare metal (dashwall scar, 2026-12-01).
-6. **Fonts** — an IRIX-metric-matched sans that's freely licensed needs a decision
-   (candidate: a Bitstream Vera/DejaVu-adjacent face; TBD with Nick, phase 2).
+6. **Fonts** — decided 2026-12-14: bundle **TeX Gyre Heros** (free Helvetica-metric
+   clone, closest freely-licensed cousin of IRIX's Bitstream Swiss 721) in the repo
+   and rasterize deterministically (swash/fontdue → tiny-skia), bypassing fontconfig,
+   so golden-image tests are reproducible on any distro. **Roadmapped (post-v1):** a
+   handcrafted 12–13px bitmap title font for period-exact crispness, as a config
+   toggle (`theme.title_font = "outline" | "bitmap"`). If Heros reads wrong at small
+   sizes in the phase-2 review, fallback candidate is URW Helvetica (GPL+exception).
 
 ## 8. Decisions log (was: open questions)
 
 - 2026-12-14 — Repo `nkavassalis/aiiro`, **public**. License **MIT**. Front Panel
   stays at phase 5. Phase-7 hardware: Nick's **DGX Spark** on the house LAN (host
   lives in private notes, never in this repo).
-- **Open**: title-bar font choice (phase 2) — see §7.4 candidates; recommendation is
-  to bundle TeX Gyre Heros. Nothing else blocking phase 0.
+- 2026-12-14 — Title-bar font: bundle **TeX Gyre Heros**, rendered deterministically
+  in-repo (no fontconfig) (§7.6). Post-v1 roadmap: handcrafted bitmap title font as a
+  `theme.title_font` toggle.
+- **Open**: nothing blocking phase 0.
 
 ## 9. First concrete next step
 
