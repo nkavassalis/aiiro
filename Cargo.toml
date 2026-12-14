@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/aiiro-compositor",
     "crates/aiiro-testclient",
+    "crates/aiiro-theme",
 ]
 
 [workspace.package]

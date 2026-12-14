@@ -4,6 +4,27 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### Phase 2 — SSD engine + 4DWM theme (2026-12-14)
+
+- **`aiiro-theme` crate**: the 4DWM frame painter as pure functions to
+  pixels (tiny-skia + fontdue only, no wayland link) — 2px raised bevels,
+  solid raised active title bar, 50% checkerboard stipple inactive bar,
+  beveled square buttons with hover/pressed (inverted bevel), original bold
+  "4" menu mark, centered title in **bundled TeX Gyre Heros Bold** (GUST
+  Font License committed; fontdue rasterization, no fontconfig anywhere).
+- **Compositor SSD**: `render_offscreen` now paints the themed frame around
+  the content hole (focus-driven active/inactive, hover states, xdg title)
+  instead of the anvil demo bar.
+- **Decoration negotiation tested**: `aiiro-testclient --ssd` requests
+  server-side mode via `zxdg_decoration_manager_v1`; nested test asserts
+  `is_ssd` + bevel/stipple-free solid active face/button/title-ink/content
+  pixels.
+- **`theme-diff`** golden-image binary: six decoration states byte-compared
+  against committed `tests/golden/` (zero tolerance — rendering is
+  deterministic); `AIIRO_BLESS=1` re-blesses only after Nick's sign-off.
+- Naming prose fixed: 藍色 (*ai-iro*) is **indigo**, not "blue"
+  (README/PLAN).
+
 ### Phase 1 — minimal compositor: first real pixels (2026-12-14)
 
 - **CPU rendering**: `render_offscreen` (tiny-skia) paints the IRIX-gray

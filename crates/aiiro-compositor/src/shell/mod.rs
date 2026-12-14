@@ -48,6 +48,7 @@ use crate::{
 mod element;
 mod grabs;
 pub(crate) mod ssd;
+pub use self::ssd::HEADER_BAR_HEIGHT;
 #[cfg(feature = "xwayland")]
 mod x11;
 mod xdg;

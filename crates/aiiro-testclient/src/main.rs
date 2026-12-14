@@ -18,6 +18,9 @@ use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{delegate_noop, Connection, Dispatch, QueueHandle};
+use wayland_protocols::xdg::decoration::zv1::client::{
+    zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1,
+};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 /// IRIX face gray, pre-multiplied ARGB — the pixel the fidelity tests will
@@ -62,6 +65,8 @@ delegate_noop!(State: ignore wl_surface::WlSurface);
 delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(State: ignore wl_buffer::WlBuffer);
+delegate_noop!(State: ignore zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
+delegate_noop!(State: ignore zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1);
 
 impl Dispatch<xdg_wm_base::XdgWmBase, ()> for State {
     fn event(
@@ -184,6 +189,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut height = 240u32;
     let mut lifetime = 5u64;
     let mut title = String::from("aiiro-testclient");
+    let mut ssd = false;
     while let Some(a) = args.next() {
         let mut take = || -> Result<String, Box<dyn std::error::Error>> {
             args.next().ok_or_else(|| format!("{a} needs a value").into())
@@ -193,6 +199,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--height" => height = take()?.parse()?,
             "--lifetime-secs" => lifetime = take()?.parse()?,
             "--title" => title = take()?,
+            "--ssd" => ssd = true,
             other => return Err(format!("unknown arg {other}").into()),
         }
     }
@@ -228,6 +235,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let toplevel = xdg_surface.get_toplevel(&qh, ());
     toplevel.set_title(title.clone());
     toplevel.set_app_id(String::from("aiiro-testclient"));
+    if ssd {
+        // Ask the compositor to decorate (the Phase-2 SSD path). The
+        // compositor answers with a configure at the server-side mode;
+        // our usual "ack + commit on every configure" then applies.
+        let mgr: zxdg_decoration_manager_v1::ZxdgDecorationManagerV1 = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|e| format!("no zxdg_decoration_manager_v1: {e}"))?;
+        let deco = mgr.get_toplevel_decoration(&toplevel, &qh, ());
+        deco.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+    }
     state.shm = Some(shm);
     state.surface = Some(surface);
     state.xdg_surface = Some(xdg_surface);

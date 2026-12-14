@@ -67,9 +67,23 @@ impl Harness {
 
     /// Spawn a test client with the given title/size and lifetime.
     pub fn spawn_client(&self, title: &str, width: u32, height: u32, lifetime_secs: u64) -> Child {
-        Command::new(sibling_binary("aiiro-testclient"))
-            .env("XDG_RUNTIME_DIR", &self.runtime_dir)
-            .env("WAYLAND_DISPLAY", self.state.socket_name.clone().expect("socket from init"))
+        self.spawn_client_opts(title, width, height, lifetime_secs, false)
+    }
+
+    /// `ssd = true` passes `--ssd`: the client requests server-side
+    /// decoration (the Phase-2 xdg-decoration path).
+    pub fn spawn_client_opts(
+        &self,
+        title: &str,
+        width: u32,
+        height: u32,
+        lifetime_secs: u64,
+        ssd: bool,
+    ) -> Child {
+        let display = self.state.socket_name.clone().expect("socket from init");
+        let mut cmd = Command::new(sibling_binary("aiiro-testclient"));
+        cmd.env("XDG_RUNTIME_DIR", &self.runtime_dir)
+            .env("WAYLAND_DISPLAY", display)
             .args([
                 "--width",
                 &width.to_string(),
@@ -79,8 +93,11 @@ impl Harness {
                 &lifetime_secs.to_string(),
                 "--title",
                 title,
-            ])
-            .stdout(Stdio::piped())
+            ]);
+        if ssd {
+            cmd.arg("--ssd");
+        }
+        cmd.stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn aiiro-testclient")

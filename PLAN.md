@@ -1,7 +1,8 @@
 # aiiro (藍色) — plan
 
 **Naming convention (Nick, 2026-12-14):** the project's display name is
-**aiiro (藍色)** — "blue", for the Indigo era. Use it in README/docs titles and
+**aiiro (藍色)** — *ai-iro*, Japanese for **indigo** (the Indigo-era machines).
+Use it in README/docs titles and
 prose; keep `aiiro` alone for the repo name, crate/binary names, paths, and code.
 
 **What it is.** A native-Rust Wayland compositor that reproduces the look and feel of
@@ -232,6 +233,13 @@ rough; phases 1–3 are where the project lives or dies.
   focus (click + Super+Tab) / raise / close / Super-drag move+resize, all
   under nested tests; CPU offscreen rendering verified pixel-exact. See
   `docs/phase-1.md`.
-- **Next: Phase 2** — SSD engine + 4DWM theme (`aiiro-theme` crate, bevels,
-  stipple, buttons, golden-image diffs), decoration negotiation tested in
-  the nested tier, side-by-side review with Nick.
+- **Phase 2 code-complete** (2026-12-14, `feat/ssd-theme`) — `aiiro-theme`
+  crate (bevels, 50% stipple, buttons with hover/pressed, bundled TeX Gyre
+  Heros Bold), SSD painted around the content hole in the offscreen
+  renderer, `--ssd` decoration negotiation tested nested, `theme-diff`
+  goldens. See `docs/phase-2.md`.
+- **Open**: Nick's side-by-side color sign-off vs `tests/reference/` crops
+  (then re-bless goldens); SSD button *press* visuals from real pointer
+  grabs; theme in the GL renderer (Phase 7, needs a GPU box).
+- **Next: Phase 3** — per PLAN §2: window operations polish (frame menu,
+  Move/Size keyboard grabs, minimize/shade/stick) on top of the new frame.

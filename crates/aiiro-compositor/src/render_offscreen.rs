@@ -17,12 +17,14 @@ use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     desktop::WindowSurface,
     reexports::wayland_server::protocol::wl_shm,
-    wayland::shm::with_buffer_contents,
+    wayland::{compositor::with_states, shm::with_buffer_contents},
 };
 use tiny_skia::{Color, FilterQuality, Pixmap, PixmapPaint, PremultipliedColorU8, Transform};
 
-use crate::shell::ssd::HEADER_BAR_HEIGHT;
-use crate::{shell::WindowElement, state::Backend, AnvilState};
+use crate::focus::KeyboardFocusTarget;
+use crate::shell::WindowElement;
+use crate::state::Backend;
+use crate::AnvilState;
 
 /// IRIX desktop background gray (`#989898`), the canvas every 4DWM screen
 /// sat on. Used by the offscreen renderer and asserted by pixel tests.
@@ -30,12 +32,6 @@ pub const DESKTOP_GRAY: u8 = 0x98;
 
 fn desktop_color() -> Color {
     Color::from_rgba8(DESKTOP_GRAY, DESKTOP_GRAY, DESKTOP_GRAY, 255)
-}
-
-/// The anvil SSD header tint (kept in sync with `shell/ssd.rs` BG_COLOR) so
-/// offscreen and GL paths agree until the real 4DWM theme lands in Phase 2.
-fn ssd_header_color() -> Color {
-    Color::from_rgba8(191, 230, 199, 255)
 }
 
 /// Decode one window's current client buffer into a Pixmap, or `None` if
@@ -81,46 +77,86 @@ fn surface_pixmap(window: &WindowElement) -> Option<Pixmap> {
     .flatten()
 }
 
+/// The client-set toplevel title (xdg role data), for the SSD title bar.
+fn window_title(window: &WindowElement) -> String {
+    let Some(surface) = window.0.toplevel().map(|t| t.wl_surface().clone()) else {
+        return String::new();
+    };
+    with_states(&surface, |states| {
+        states
+            .data_map
+            .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
+            .map(|d| d.lock().unwrap().title.clone())
+            .unwrap_or_default()
+    })
+    .unwrap_or_default()
+}
+
 impl<BackendData: Backend + 'static> AnvilState<BackendData> {
-    /// Render the current scene (desktop fill + every mapped window,
-    /// back-to-front, with SSD header where enabled) into a fresh Pixmap.
-    /// Pure: touches no backend state, safe to call from tests.
+    /// Render the current scene (desktop fill + every mapped window, back
+    /// to front, framed by the 4DWM theme where SSD is active) into a
+    /// fresh Pixmap. Pure: touches no backend state, safe to call from
+    /// tests.
     pub fn render_offscreen(&self, width: u32, height: u32) -> Pixmap {
         let mut pixmap = Pixmap::new(width, height).expect("valid size");
         pixmap.fill(desktop_color());
+
+        let focused: Option<smithay::desktop::Window> = self
+            .seat
+            .get_keyboard()
+            .and_then(|kb| kb.current_focus())
+            .and_then(|t| match t {
+                KeyboardFocusTarget::Window(w) => Some(w),
+                _ => None,
+            });
 
         // space.elements() is z-order back-to-front.
         for window in self.space.elements() {
             let Some(loc) = self.space.element_location(window) else {
                 continue;
             };
-            let content_y = if window.decoration_state().is_ssd {
-                // SSD header bar across the top of the frame, content below.
-                let mut paint = tiny_skia::Paint::default();
-                paint.set_color(ssd_header_color());
-                pixmap.fill_rect(
-                    tiny_skia::Rect::from_xywh(
-                        loc.x.max(0) as f32,
-                        loc.y.max(0) as f32,
-                        window.0.bbox().size.w.max(0) as f32,
-                        HEADER_BAR_HEIGHT as f32,
-                    )
-                    .unwrap(),
-                    &paint,
+
+            if window.decoration_state().is_ssd {
+                // Full 4DWM frame around the content hole, painted by
+                // aiiro-theme (the single source of truth for chrome
+                // pixels; hit areas derive from the same geometry).
+                let content = window.0.geometry();
+                let (fw, fh) =
+                    aiiro_theme::frame_size(content.size.w.max(1) as u32, content.size.h.max(1) as u32);
+                let hb = &window.decoration_state().header_bar;
+                let hovered = if hb.close_button_hover {
+                    Some(aiiro_theme::Button::Close)
+                } else if hb.maximize_button_hover {
+                    Some(aiiro_theme::Button::Maximize)
+                } else {
+                    None
+                };
+                let active = focused.as_ref().is_some_and(|w| *w == window.0);
+                let state = aiiro_theme::FrameState {
+                    active,
+                    hovered,
+                    pressed: None,
+                };
+                let frame = aiiro_theme::draw_frame(fw, fh, &window_title(window), &state);
+                pixmap.draw_pixmap(
+                    loc.x - aiiro_theme::BEVEL as i32,
+                    loc.y - aiiro_theme::TOP_CHROME as i32,
+                    frame.as_ref(),
+                    &PixmapPaint {
+                        quality: FilterQuality::Nearest,
+                        ..PixmapPaint::default()
+                    },
                     Transform::identity(),
                     None,
                 );
-                HEADER_BAR_HEIGHT
-            } else {
-                0
-            };
+            }
 
             let Some(pix) = surface_pixmap(window) else {
                 continue;
             };
             pixmap.draw_pixmap(
                 loc.x,
-                loc.y + content_y,
+                loc.y,
                 pix.as_ref(),
                 &PixmapPaint {
                     quality: FilterQuality::Nearest,

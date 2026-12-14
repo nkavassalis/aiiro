@@ -27,6 +27,13 @@ file for routine work.
 PLAN.md                      phase plan (0–8), fidelity checklist, risks — the source of truth
 docs/spike-0.md              Phase-0 verdict: exact crate versions, commands, the four real bugs
 docs/phase-1.md              Phase-1 verdict: what shipped, commands run, the eight scars
+docs/phase-2.md              Phase-2 verdict: theme crate, goldens, the six scars
+crates/aiiro-theme/          4DWM theme: tokens + SSD frame painter — pure functions to pixels,
+                             NO wayland link (tiny-skia + fontdue only)
+  assets/texgyreheros-bold.otf  bundled title font (GUST Font License, text committed)
+  src/bin/theme-diff.rs      golden-image diff of all decoration states (AIIRO_BLESS=1 to bless)
+  tests/pixels.rs            exact-color asserts: bevels, stipple density, buttons, determinism
+  tests/golden/*.png         our own blessed renders (never SGI/IRIX assets)
 crates/aiiro-compositor/     the compositor (Smithay anvil v0.7.0 copy, renamed anvil:: → aiiro::)
   src/state.rs               AnvilState + init(); calloop wiring, view ring, dead-window reap
   src/headless.rs            HeadlessData (no-output Backend) + map_headless_output() — REQUIRED
@@ -34,7 +41,7 @@ crates/aiiro-compositor/     the compositor (Smithay anvil v0.7.0 copy, renamed 
   src/shell/mod.rs           CompositorHandler — wl_surface commit; initial configure send
   src/shell/xdg.rs           XdgShellHandler — new_toplevel/popups, move/resize grabs
   src/render.rs              output render loop (GL backends only)
-  src/render_offscreen.rs    tiny-skia CPU compositor: desktop + SSD header + client buffers
+  src/render_offscreen.rs    tiny-skia CPU compositor: desktop + themed SSD frame + client buffers
   src/x11.rs src/winit.rs    windowed dev backends (feature-gated)
   src/udev.rs                bare-metal backend (Phase 7, feature-gated)
   src/bin/aiiro-headless.rs  nested test host: dispatch + flush_clients loop, screenshot
@@ -67,8 +74,10 @@ You should see the server print `WAYLAND_DISPLAY=...` and the client print
 ## How to run the tests
 
 ```bash
-cargo test -p aiiro-compositor --no-default-features   # nested tier: 3 unit + 7 nested tests
+cargo test -p aiiro-compositor --no-default-features   # nested tier: 3 unit + 10 nested tests
 cargo test -p aiiro-compositor                         # default features: nested tests self-SKIP
+cargo test -p aiiro-theme                              # 7 hermetic pixel tests
+cargo run  -p aiiro-theme --bin theme-diff             # goldens byte-diff (must be 0)
 ```
 
 Current state (2026-12-14): all green under `--no-default-features`; nested
@@ -149,8 +158,19 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
 7. Super+left-drag moves a window by the pointer delta; plain drag does
    not; Super+right-drag resizes from the bottom-right —
    `super_drag_move` (both tests).
-8. `aiiro-theme` (when it lands, Phase 2) must not link wayland — pure
-   functions to pixels, unit-testable. (not automated yet)
+8. `aiiro-theme` must not link wayland — deps are tiny-skia + fontdue only;
+   pure functions to pixels. (Cargo.toml-review enforced; `cargo tree -p
+   aiiro-theme` must show no wayland crates.)
+9. Theme chrome geometry == compositor SSD geometry:
+   `aiiro_theme::TOP_CHROME == crate::shell::HEADER_BAR_HEIGHT` —
+   `offscreen_pixels::ssd_chrome_height_matches_compositor`.
+10. An `--ssd` client gets the themed frame: compositor reports
+    `decoration_state().is_ssd` AND the render shows bevel highlight/shadow,
+    solid active face, raised close button, title ink, and content in the
+    hole — `offscreen_pixels::ssd_window_gets_themed_frame`.
+11. Theme rendering is byte-deterministic (bundled font, no fontconfig) and
+    goldens must match with **zero** differing bytes —
+    `pixels::rendering_is_deterministic` + `theme-diff`.
 
 ## Conventions
 
@@ -172,12 +192,17 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
 - Rendering is CPU/offscreen only (tiny-skia → `Pixmap`/PNG). A windowed
   GPU/GBM presentation path is Phase 7; the winit/x11 presentation path is
   un-exercised (no GPU here).
-- Decoration negotiation (`zxdg_decoration_manager_v1`) untested — the
-  make-or-break SSD bet, first touch Phase 2. The offscreen renderer
-  already paints an SSD header bar for SSD-mode windows; no test client
-  requests SSD yet.
-- `thiserror` warns as unused without `--features udev` (used only in
-  `udev.rs`/`cursor.rs`) — harmless, keep until Phase 7 sorts it.
+- SSD button **press** from a real pointer press is not wired (hover is);
+  pressed visuals are theme-unit-tested and in the goldens only. Corner
+  grips (vs Super+right anywhere) also still open — decide with Nick when
+  the frame menu lands.
+- Theme colors are best-effort until Nick's side-by-side vs
+  `tests/reference/` crops; nudge tokens in `aiiro-theme/src/lib.rs` and
+  re-bless goldens (`AIIRO_BLESS=1 cargo run -p aiiro-theme --bin
+  theme-diff`), never bless blindly.
+- The GL renderer (`render.rs`, real hardware) still draws the anvil SSD
+  colors — wiring `aiiro-theme` there is Phase 7 (needs the Spark; this box
+  has no GPU).
 
 ## Testing limitations / unverified
 
@@ -186,7 +211,11 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
 - **Real-device input plumbing** (libinput → `on_pointer_button` /
   `process_keyboard_shortcut`) is untested — tests inject at the
   compositor's own entry points; the backend event plumbing is smithay's.
-- SSD header pixels (title text, bevels, buttons) unverified — Phase 2.
+- **Theme color fidelity vs real 4DWM is unverified** — tokens are
+  best-effort until the side-by-side with Nick's `tests/reference/` crops;
+  goldens capture *our* look, not IRIX's.
+- SSD button press visuals from real pointer input, and the GL renderer's
+  SSD path, are unverified (see Known issues).
 - The **system libwayland server backend nested failure is unrepro'd at
   source level** — we know the symptom precisely (Send-Q stuck) but not the
   why. Phase 7 on the DGX Spark exercises the real backends for the first
