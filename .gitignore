@@ -3,3 +3,4 @@
 !tests/reference/**/*.png
 tests/screenshots/
 .env
+LOCAL-NOTES.md

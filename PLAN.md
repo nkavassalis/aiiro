@@ -6,8 +6,14 @@ not X11 — a real Wayland compositor whose *skin and behavior* are 4DWM: bevele
 server-side decorations, stippled title bars, the frame-menu window operations, the
 Front Panel, the IRIX feel.
 
-**Mode.** REAL — public GitHub repo (`nkavassalis/aiiro`, pending Nick's org
-confirmation), branch + PR, full gate before any push. Decided 2026-12-14.
+**Mode.** REAL — public GitHub repo `nkavassalis/aiiro`, **MIT license** (Nick's call,
+2026-12-14), branch + PR, full gate before any push.
+
+**Copyright discipline (non-negotiable).** No SGI logos, no IRIX binaries, bitmaps,
+fonts, or **IRIX screenshots** in the repo — ever. Reference screenshots of real IRIX
+live only in a gitignored local dir (`tests/reference/`); what gets committed is our
+own regenerated golden images (`tests/golden/`) produced by `aiiro-theme`. All visual
+assets are re-implemented from scratch as code.
 
 ---
 
@@ -125,8 +131,9 @@ tests/
                      # (weston-headless-run or a tiny rust test compositor),
                      # assert window list / focus / decoration geometry via
                      # airooctl + wayland-client test harness
-  reference/         # 4DWM reference screenshots (own captures/scans, gitignored
-                     # if size is an issue) + generated-vs-reference diff tool
+  reference/         # LOCAL-ONLY (gitignored): real IRIX 4DWM screenshots for
+                     # side-by-side review. Never committed — SGI copyright.
+  golden/            # OUR OWN committed expected renders (tiny-skia output)
 ```
 
 Key invariants:
@@ -154,7 +161,7 @@ rough; phases 1–3 are where the project lives or dies.
 | 4 | **Config + keybindings** | `config.toml` (theme overrides, keybinds, per-app CSD overrides, FFM), hot reload, sane defaults. Schema + fuzz-parse tests |
 | 5 | **Front Panel + workspaces** | `aiiro-panel` layer-shell app, control protocol, 4 workspaces, icon box, load meter. Panel contract tests over the socket |
 | 6 | **XWayland** | XWL wired; xterm + a GTK2-era app run with correct frames (X11 decorations suppressed). Manual checklist — XWayland is its own swamp, isolated late on purpose |
-| 7 | **Bare-metal + polish** | DRM/GBM session (`aiiro.session` in `/usr/share/wayland-sessions`), idle screen blank, cursor theme, logging to file, crash = restore session. First real daily-driver use by Nick |
+| 7 | **Bare-metal + polish** | DRM/GBM session on Nick's DGX Spark (LAN box, host recorded in the project's private notes, never committed) (`aiiro.session` in `/usr/share/wayland-sessions`), idle screen blank, cursor theme, logging to file, crash = restore session. First real daily-driver use by Nick |
 | 8 | **Public hardening** | README with screenshots + build instructions (distro deps), CI (cargo test + clippy + fmt on GitHub Actions), issue templates, LICENSE decision (**Apache-2.0 OR MIT**, house default for Rust — confirm), CONTRIBUTING |
 
 ## 6. Testing strategy (the house two-tier, translated)
@@ -168,8 +175,10 @@ rough; phases 1–3 are where the project lives or dies.
   known geometry; assert via `aiiroctl` + protocol state. Auto-skips (exit 0 + SKIP)
   when the nested harness binary is missing, same policy as the Playwright tier.
 - **Fidelity diffs**: `cargo run --bin theme-diff` renders each decoration state and
-  diffs against `tests/reference/` crops with a documented per-pixel tolerance.
-  Fidelity regressions are test failures.
+  diffs against committed `tests/golden/` images (our own renders, blessed after
+  Nick's visual sign-off) with a documented per-pixel tolerance. Fidelity
+  regressions are test failures. Comparison against *real* IRIX screenshots is a
+  manual review step using the gitignored `tests/reference/` dir.
 - **What tests cannot prove**: real feel (focus latency, grab responsiveness),
   XWayland app zoo, DRM on real GPUs. Those go in the AGENTS.md unverified list and
   get Nick's eyeballs on phase 2/3/7 checkpoints.
@@ -195,16 +204,13 @@ rough; phases 1–3 are where the project lives or dies.
 6. **Fonts** — an IRIX-metric-matched sans that's freely licensed needs a decision
    (candidate: a Bitstream Vera/DejaVu-adjacent face; TBD with Nick, phase 2).
 
-## 8. Open questions for Nick (blocking phase 0 only where noted)
+## 8. Decisions log (was: open questions)
 
-1. **Org + name**: `nkavassalis/aiiro`, public? (blocking first push, not phase 0)
-2. **License**: MIT OR Apache-2.0 (dual, Rust-standard) OK? (blocking README/LICENSE, phase 8 — decide early if you care)
-3. **Panel scope creep check**: is the Front Panel in v1 a must (it's the soul of
-   the look) or acceptable at phase 5 as scheduled?
-4. **Font preference** for title bars — any IRIX-memory font you want me to chase a
-   free match for? (phase 2)
-5. Do you have a GPU'd Linux box handy for phase 7, or should the DRM path ship
-   explicitly labelled "unverified on hardware" until you do?
+- 2026-12-14 — Repo `nkavassalis/aiiro`, **public**. License **MIT**. Front Panel
+  stays at phase 5. Phase-7 hardware: Nick's **DGX Spark** on the house LAN (host
+  lives in private notes, never in this repo).
+- **Open**: title-bar font choice (phase 2) — see §7.4 candidates; recommendation is
+  to bundle TeX Gyre Heros. Nothing else blocking phase 0.
 
 ## 9. First concrete next step
 
