@@ -1,4 +1,4 @@
-//! Minimal xdg-shell client for airoo's nested integration tier
+//! Minimal xdg-shell client for aiiro's nested integration tier
 //! (the house `-m ui` analogue — see PLAN.md §6).
 //!
 //! Connects to $WAYLAND_DISPLAY, maps a solid IRIX-gray window of a
@@ -7,7 +7,7 @@
 //! Any protocol failure exits non-zero. If the compositor sends
 //! xdg_toplevel.close we exit 0 early (compositor-initiated close works).
 //!
-//! Usage: airoo-testclient [--width N] [--height N] [--lifetime-secs N] [--title S]
+//! Usage: aiiro-testclient [--width N] [--height N] [--lifetime-secs N] [--title S]
 
 use std::os::fd::AsFd;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -34,6 +34,14 @@ struct State {
     surface: Option<wl_surface::WlSurface>,
     buffer: Option<wl_buffer::WlBuffer>,
     xdg_surface: Option<xdg_surface::XdgSurface>,
+    shm: Option<wl_shm::WlShm>,
+    /// Every pool+backing file ever created, kept alive for the client's
+    /// whole life: the compositor reads pool contents on demand
+    /// (SIGBUS-guarded), so a pool must outlive every use of its buffers.
+    _pools: Vec<(wl_shm_pool::WlShmPool, std::fs::File)>,
+    /// Size from the last xdg_toplevel.configure (0,0 means "unsettled").
+    pending_size: Option<(i32, i32)>,
+    current_size: (i32, i32),
     painted: bool,
 }
 
@@ -76,15 +84,42 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for State {
         xdg_surface: &xdg_surface::XdgSurface,
         event: xdg_surface::Event,
         _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
+        conn: &Connection,
+        qh: &QueueHandle<Self>,
     ) {
         if let xdg_surface::Event::Configure { serial, .. } = event {
             xdg_surface.ack_configure(serial);
-            if !state.painted {
-                if let (Some(surface), Some(buffer)) = (&state.surface, &state.buffer) {
-                    surface.attach(Some(buffer), 0, 0);
-                    surface.commit();
+            // Respond to EVERY configure (not just the first) like a real
+            // toolkit: new buffer at the configured size,
+            // set_window_geometry, attach, commit. A resize is only real
+            // once the client commits at the new size.
+            let (w, h) = state
+                .pending_size
+                .take()
+                .unwrap_or(state.current_size);
+            let (w, h) = (w.max(1), h.max(1));
+            let (Some(surface), Some(shm)) = (state.surface.clone(), state.shm.clone()) else {
+                return;
+            };
+            {
+                let buffer = match paint_gray(state, &shm, qh, w as u32, h as u32) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        eprintln!("aiiro-testclient: buffer at {w}x{h} failed: {e}");
+                        return;
+                    }
+                };
+                state.buffer = Some(buffer.clone());
+                xdg_surface.set_window_geometry(0, 0, w, h);
+                surface.attach(Some(&buffer), 0, 0);
+                surface.commit();
+                state.current_size = (w, h);
+                // wayland-client queues writes lazily; without this flush
+                // the commit can sit in the userspace buffer until exit and
+                // the compositor never sees it (dispatch_pending neither
+                // reads nor flushes).
+                conn.flush().ok();
+                if !state.painted {
                     state.painted = true;
                     let _ = state.tx.send(Msg::Configure);
                 }
@@ -102,10 +137,45 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let xdg_toplevel::Event::Close = event {
-            let _ = state.tx.send(Msg::Close);
+        match event {
+            xdg_toplevel::Event::Configure { width, height, .. } => {
+                // 0x0 means "client picks"; keep the current size then.
+                if width > 0 && height > 0 {
+                    state.pending_size = Some((width, height));
+                }
+            }
+            xdg_toplevel::Event::Close => {
+                let _ = state.tx.send(Msg::Close);
+            }
+            _ => {}
         }
     }
+}
+
+/// Allocate + paint a fresh shm buffer at `width`x`height`; the pool and
+/// its backing file are parked in `state` so they outlive every use of the
+/// returned buffer.
+fn paint_gray(
+    state: &mut State,
+    shm: &wl_shm::WlShm,
+    qh: &QueueHandle<State>,
+    width: u32,
+    height: u32,
+) -> Result<wl_buffer::WlBuffer, Box<dyn std::error::Error>> {
+    let mut file = tempfile::tempfile()?;
+    draw_gray(&mut file, width, height)?;
+    let pool = shm.create_pool(file.as_fd(), (width * height * 4) as i32, qh, ());
+    let buffer = pool.create_buffer(
+        0,
+        width as i32,
+        height as i32,
+        (width * 4) as i32,
+        wl_shm::Format::Argb8888,
+        qh,
+        (),
+    );
+    state._pools.push((pool, file));
+    Ok(buffer)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -129,7 +199,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let conn = Connection::connect_to_env()?;
     let (tx, rx): (Sender<Msg>, Receiver<Msg>) = channel();
-    let mut state = State { tx, surface: None, buffer: None, xdg_surface: None, painted: false };
+    let mut state = State {
+        tx,
+        surface: None,
+        buffer: None,
+        xdg_surface: None,
+        shm: None,
+        _pools: Vec::new(),
+        pending_size: None,
+        current_size: (width as i32, height as i32),
+        painted: false,
+    };
     let (globals, mut queue) = registry_queue_init::<State>(&conn)?;
     let qh = queue.handle();
 
@@ -143,26 +223,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .bind(&qh, 1..=1, ())
         .map_err(|e| format!("no wl_shm: {e}"))?;
 
-    // Solid IRIX-gray buffer up front; attached on first configure.
-    let mut file = tempfile::tempfile()?;
-    draw_gray(&mut file, width, height)?;
-    let pool = shm.create_pool(file.as_fd(), (width * height * 4) as i32, &qh, ());
-    let buffer = pool.create_buffer(
-        0,
-        width as i32,
-        height as i32,
-        (width * 4) as i32,
-        wl_shm::Format::Argb8888,
-        &qh,
-        (),
-    );
-    state.buffer = Some(buffer);
-
     let surface = compositor.create_surface(&qh, ());
     let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, ());
     let toplevel = xdg_surface.get_toplevel(&qh, ());
     toplevel.set_title(title.clone());
     toplevel.set_app_id(String::from("aiiro-testclient"));
+    state.shm = Some(shm);
     state.surface = Some(surface);
     state.xdg_surface = Some(xdg_surface);
     state.surface.as_ref().unwrap().commit(); conn.flush().map_err(|e| format!("flush: {e}"))?;

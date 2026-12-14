@@ -1,4 +1,4 @@
-# airoo (藍色)
+# aiiro (藍色)
 
 *A 4DWM-style Wayland compositor in native Rust — the beveled-gray look of SGI's
 4D Window Manager on a modern Linux desktop.*
@@ -30,7 +30,7 @@ Requires a recent Rust toolchain (1.80+) and Wayland/X11 development libraries.
 
 ```sh
 cargo build                 # workspace
-cargo run -p airoo-compositor -- --x11   # nested dev backend (X11 window)
+cargo run -p aiiro-compositor -- --x11   # nested dev backend (X11 window)
 ```
 
 The primary bare-metal (DRM/GBM) session target is wired in a later phase; until
@@ -42,7 +42,7 @@ then the X11 backend is the way to see it run.
 cargo test                  # hermetic tier: theme pixels, config, protocol codec
 ```
 
-A nested-compositor integration tier (real clients against a running airoo) lands
+A nested-compositor integration tier (real clients against a running aiiro) lands
 with phase 1; see PLAN.md §6.
 
 ## License

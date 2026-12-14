@@ -70,6 +70,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         match action {
             KeyAction::None => (),
 
+            KeyAction::ChangeView => self.change_view(),
+
             KeyAction::Quit => {
                 info!("Quitting.");
                 self.running.store(false, Ordering::SeqCst);
@@ -241,9 +243,77 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             },
         );
         pointer.frame(self);
+
+        if wl_pointer::ButtonState::Pressed == state {
+            // 4DWM: Super+left-drag moves the window from anywhere on it
+            // (after the button event so the serial owns a pointer grab).
+            self.try_super_drag_move(button, serial);
+            // Super+right-drag resizes from the bottom-right corner (4DWM
+            // had corner grips; right-drag-anywhere is the modern analogue).
+            self.try_super_drag_resize(button, serial);
+        }
     }
 
-    fn update_keyboard_focus(&mut self, location: Point<f64, Logical>, serial: Serial) {
+    /// 4DWM Super+drag: with the logo modifier held and the left button
+    /// pressed over a toplevel, start the compositor-side interactive move.
+    /// Returns whether a move grab was started. Split out of
+    /// [`Self::on_pointer_button`] so the nested tier can drive it directly
+    /// (this box has no real pointer devices).
+    pub fn try_super_drag_move(&mut self, button: u32, serial: Serial) -> bool {
+        const BTN_LEFT: u32 = 0x110;
+        if button != BTN_LEFT {
+            return false;
+        }
+        let logo = self
+            .seat
+            .get_keyboard()
+            .map(|kb| kb.modifier_state().logo)
+            .unwrap_or(false);
+        if !logo {
+            return false;
+        }
+        let Some((window, _)) = self.space.element_under(self.pointer.current_location()) else {
+            return false;
+        };
+        let Some(toplevel) = window.clone().0.toplevel().cloned() else {
+            return false;
+        };
+        self.move_request_xdg(&toplevel, &self.seat.clone(), serial);
+        self.pointer.is_grabbed()
+    }
+
+    /// 4DWM Super+right-drag: resize the window under the pointer from its
+    /// bottom-right corner. Split out for the nested tier like
+    /// [`Self::try_super_drag_move`].
+    pub fn try_super_drag_resize(&mut self, button: u32, serial: Serial) -> bool {
+        const BTN_RIGHT: u32 = 0x111;
+        if button != BTN_RIGHT {
+            return false;
+        }
+        let logo = self
+            .seat
+            .get_keyboard()
+            .map(|kb| kb.modifier_state().logo)
+            .unwrap_or(false);
+        if !logo {
+            return false;
+        }
+        let Some((window, _)) = self.space.element_under(self.pointer.current_location()) else {
+            return false;
+        };
+        let Some(toplevel) = window.clone().0.toplevel().cloned() else {
+            return false;
+        };
+        self.resize_request_xdg(
+            &toplevel,
+            &self.seat.clone(),
+            serial,
+            crate::shell::ResizeEdge::BOTTOM_RIGHT,
+        );
+        self.pointer.is_grabbed()
+    }
+
+    pub fn update_keyboard_focus(&mut self, location: Point<f64, Logical>, serial: Serial) {
         let keyboard = self.seat.get_keyboard().unwrap();
         let touch = self.seat.get_touch();
         let input_method = self.seat.input_method();
@@ -275,6 +345,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                         if let Some(surface) = window.0.x11_surface() {
                             self.xwm.as_mut().unwrap().raise_window(surface).unwrap();
                         }
+                        self.note_view_focus(&window);
                         keyboard.set_focus(self, Some(window.into()), serial);
                         return;
                     }
@@ -301,6 +372,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
             if let Some((window, _)) = self.space.element_under(location).map(|(w, p)| (w.clone(), p)) {
                 self.space.raise_element(&window, true);
+                self.note_view_focus(&window);
                 #[cfg(feature = "xwayland")]
                 if let Some(surface) = window.0.x11_surface() {
                     self.xwm.as_mut().unwrap().raise_window(surface).unwrap();
@@ -505,6 +577,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     KeyAction::None
                     | KeyAction::Quit
                     | KeyAction::Run(_)
+                    | KeyAction::ChangeView
                     | KeyAction::TogglePreview
                     | KeyAction::ToggleDecorations => self.process_common_key_action(action),
 
@@ -720,6 +793,7 @@ impl AnvilState<UdevData> {
                     KeyAction::None
                     | KeyAction::Quit
                     | KeyAction::Run(_)
+                    | KeyAction::ChangeView
                     | KeyAction::TogglePreview
                     | KeyAction::ToggleDecorations => self.process_common_key_action(action),
 
@@ -1279,6 +1353,8 @@ impl AnvilState<UdevData> {
 enum KeyAction {
     /// Quit the compositor
     Quit,
+    /// Cycle keyboard focus to the next (least-recently-used) window
+    ChangeView,
     /// Trigger a vt-switch
     VtSwitch(i32),
     /// run a command
@@ -1306,6 +1382,9 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Optio
         Some(KeyAction::VtSwitch(
             (keysym.raw() - xkb::KEY_XF86Switch_VT_1 + 1) as i32,
         ))
+    } else if modifiers.logo && keysym == Keysym::Tab {
+        // Super+Tab = cycle views (4DWM next window)
+        Some(KeyAction::ChangeView)
     } else if modifiers.logo && keysym == Keysym::Return {
         // run terminal
         Some(KeyAction::Run("weston-terminal".into()))
@@ -1325,5 +1404,49 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Optio
         Some(KeyAction::ToggleDecorations)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod keybinding_tests {
+    //! Hermetic unit tests for the keybinding table (Phase-1 exit condition:
+    //! "hermetic tests for state transitions"). The actions themselves are
+    //! exercised by tests/state_transitions.rs.
+    use super::{process_keyboard_shortcut, KeyAction};
+    use smithay::input::keyboard::ModifiersState;
+    use xkbcommon::xkb::keysyms;
+
+    fn mods(logo: bool, shift: bool, ctrl: bool, alt: bool) -> ModifiersState {
+        ModifiersState {
+            shift,
+            ctrl,
+            alt,
+            logo,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn super_tab_is_change_view() {
+        assert!(matches!(
+            process_keyboard_shortcut(mods(true, false, false, false), keysyms::KEY_Tab.into()),
+            Some(KeyAction::ChangeView)
+        ));
+    }
+
+    #[test]
+    fn tab_alone_is_unbound() {
+        assert!(
+            process_keyboard_shortcut(mods(false, false, false, false), keysyms::KEY_Tab.into())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn super_q_still_quits() {
+        assert!(matches!(
+            process_keyboard_shortcut(mods(true, false, false, false), keysyms::KEY_q.into()),
+            Some(KeyAction::Quit)
+        ));
     }
 }

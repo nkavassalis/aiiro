@@ -26,17 +26,26 @@ file for routine work.
 ```
 PLAN.md                      phase plan (0–8), fidelity checklist, risks — the source of truth
 docs/spike-0.md              Phase-0 verdict: exact crate versions, commands, the four real bugs
+docs/phase-1.md              Phase-1 verdict: what shipped, commands run, the eight scars
 crates/aiiro-compositor/     the compositor (Smithay anvil v0.7.0 copy, renamed anvil:: → aiiro::)
-  src/state.rs               AnvilState + init(); the calloop wiring incl. the display Generic source
+  src/state.rs               AnvilState + init(); calloop wiring, view ring, dead-window reap
+  src/headless.rs            HeadlessData (no-output Backend) + map_headless_output() — REQUIRED
+                             for focus/raise hit-testing (Space hit-tests through outputs)
   src/shell/mod.rs           CompositorHandler — wl_surface commit; initial configure send
-  src/shell/xdg.rs           XdgShellHandler — new_toplevel/popups, resize/move grabs
+  src/shell/xdg.rs           XdgShellHandler — new_toplevel/popups, move/resize grabs
   src/render.rs              output render loop (GL backends only)
+  src/render_offscreen.rs    tiny-skia CPU compositor: desktop + SSD header + client buffers
   src/x11.rs src/winit.rs    windowed dev backends (feature-gated)
   src/udev.rs                bare-metal backend (Phase 7, feature-gated)
-  src/bin/aiiro-headless.rs  nested test host: dispatch + flush_clients loop, no renderer
+  src/bin/aiiro-headless.rs  nested test host: dispatch + flush_clients loop, screenshot
+  tests/common/mod.rs        Harness: boot/spawn_client/pump_until(+_child_exit)
   tests/bare_server.rs       raw wayland-server + raw-socket client (server liveness tier)
-  tests/nested_headless.rs   AnvilState + spawned testclient; asserts map + client report
-crates/aiiro-testclient/     pure-Rust xdg-shell client (no toolkit); prints mapped WxH
+  tests/nested_headless.rs   AnvilState + spawned testclient; map + server-side buffer receipt
+  tests/offscreen_pixels.rs  exact pixel asserts on the CPU-rendered frame
+  tests/state_transitions.rs click focus/raise, Super+Tab MRU cycle, close → reap + ring prune
+  tests/super_drag_move.rs   Super+left move, plain drag no-op, Super+right resize
+crates/aiiro-testclient/     pure-Rust xdg-shell client (no toolkit); acks+commits every configure,
+                             fresh buffer + set_window_geometry per configure
 scripts/dev-nested-test.sh   build + restart + client run; pidfile-based
 ```
 
@@ -58,16 +67,15 @@ You should see the server print `WAYLAND_DISPLAY=...` and the client print
 ## How to run the tests
 
 ```bash
-cargo test -p aiiro-compositor --no-default-features   # nested tier: 2 tests (bare_server, nested_headless)
-cargo test -p aiiro-compositor                         # default features: both self-SKIP (see below)
+cargo test -p aiiro-compositor --no-default-features   # nested tier: 3 unit + 7 nested tests
+cargo test -p aiiro-compositor                         # default features: nested tests self-SKIP
 ```
 
-Current state (2026-12-14): 2/2 nested tests passing under
-`--no-default-features`; both skip with a printed message under default
-features because the `egl` feature switches the server to the system
-libwayland backend, which does not deliver flushed events nested on this box
-(`docs/spike-0.md` bug #3). **CI coverage means the
-`--no-default-features` invocation.**
+Current state (2026-12-14): all green under `--no-default-features`; nested
+tests skip with a printed message under default features because the `egl`
+feature switches the server to the system libwayland backend, which does not
+deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
+**CI coverage means the `--no-default-features` invocation.**
 
 ## Design decisions (and why — don't undo casually)
 
@@ -97,22 +105,51 @@ libwayland backend, which does not deliver flushed events nested on this box
   to distinguish "compositor broken" from "renderer/toolkit broken". It
   has no EGL, no GL, no deps that can fail for GPU reasons (this box has
   no GPU; `weston-simple-egl` dies here, which is why this client exists).
+- **The test client behaves like a real toolkit** (ack + fresh-sized
+  buffer + `set_window_geometry` + flush on *every* configure) — a client
+  that ignores configures makes interactive resize untestable, and a
+  window's `geometry()` is `set_window_geometry` ∩ buffer bbox, not the
+  configured size (docs/phase-1.md scar 5).
+- **Read committed buffers from `RendererSurfaceState`, never from
+  `SurfaceAttributes`** — `on_commit_buffer_handler` *takes* the buffer
+  out of current attributes during commit (docs/phase-1.md scar 1).
+- **Focus/raise needs a mapped output** — `Space::element_under` /
+  `update_keyboard_focus` hit-test through outputs; zero outputs = nothing
+  ever focuses, silently. `headless::map_headless_output()` exists for
+  exactly this; both the harness and `aiiro-headless` call it.
+- **Dead windows are reaped by a destruction hook + 100 ms timer** —
+  wayland-server 0.31 has no `ClientDisconnectEvent` and anvil never
+  cleans up killed clients; the hook must be `Send + Sync`, so it queues
+  to an `Arc<Mutex<Vec<_>>>` and a calloop `Timer` registered in `init()`
+  drains it (`reap_dead_windows`: unmap, view-ring prune, focus clear).
 
 ## Invariants (test-enforced unless noted)
 
 1. A connected xdg client reaches a mapped toplevel in the compositor
    space — `nested_headless::nested_client_maps_window`.
 2. The client itself (not just the server's bookkeeping) confirms
-   configure-ack + buffer attach — same test asserts the client's own
-   `mapped` stdout line.
+   configure-ack + buffer attach, **and the server must have received and
+   applied the buffer commit** (checked while the client is alive —
+   post-mortem surface state reads are vacuous, docs/phase-1.md scar 3) —
+   same test.
 3. The server event loop flushes after every dispatch — enforced by
    construction in `aiiro-headless.rs` and every GL backend's render loop;
    regression = both nested tests fail simultaneously (no dedicated unit
    test yet).
-4. The test client reads the socket via `prepare_read()`/`read()` —
-   `dispatch_pending()` alone never reads (wayland-client 0.31 semantics);
-   regression = nested test times out with an empty client report.
-5. `aiiro-theme` (when it lands, Phase 2) must not link wayland — pure
+4. The test client reads the socket via `prepare_read()`/`read()` and
+   flushes after every commit — `dispatch_pending()` alone neither reads
+   nor flushes (wayland-client 0.31 semantics); regression = nested test
+   times out or the pixel test renders desktop gray.
+5. `render_offscreen` paints the client's exact pixels at the window's
+   location and the IRIX desktop gray outside —
+   `offscreen_pixels::offscreen_render_shows_client_pixels`.
+6. Click focuses + raises; `Super+Tab` cycles MRU and raises; closing a
+   client unmaps the window and prunes the view ring —
+   `state_transitions::click_focus_raise_and_super_tab_cycle`.
+7. Super+left-drag moves a window by the pointer delta; plain drag does
+   not; Super+right-drag resizes from the bottom-right —
+   `super_drag_move` (both tests).
+8. `aiiro-theme` (when it lands, Phase 2) must not link wayland — pure
    functions to pixels, unit-testable. (not automated yet)
 
 ## Conventions
@@ -132,18 +169,24 @@ libwayland backend, which does not deliver flushed events nested on this box
 - Sys-backend nested flush failure — root cause unknown, deliberately
   deferred (see Design decisions; forensics starting point in
   `docs/spike-0.md`).
-- No rendering yet: the headless host produces no pixels; first real
-  output is Phase 1 (tiny-skia into a windowed backend).
+- Rendering is CPU/offscreen only (tiny-skia → `Pixmap`/PNG). A windowed
+  GPU/GBM presentation path is Phase 7; the winit/x11 presentation path is
+  un-exercised (no GPU here).
 - Decoration negotiation (`zxdg_decoration_manager_v1`) untested — the
-  make-or-break SSD bet, first touch Phase 2.
-- No input (seat/pointer/keyboard) exercised by any test yet.
+  make-or-break SSD bet, first touch Phase 2. The offscreen renderer
+  already paints an SSD header bar for SSD-mode windows; no test client
+  requests SSD yet.
 - `thiserror` warns as unused without `--features udev` (used only in
   `udev.rs`/`cursor.rs`) — harmless, keep until Phase 7 sorts it.
 
 ## Testing limitations / unverified
 
-- **No GPU on the dev box** (`/dev/dri` absent): nothing has ever rendered.
-  GL paths in the vendored backends are compile-checked only.
+- **No GPU on the dev box** (`/dev/dri` absent): nothing has ever rendered
+  on a GPU. GL paths in the vendored backends are compile-checked only.
+- **Real-device input plumbing** (libinput → `on_pointer_button` /
+  `process_keyboard_shortcut`) is untested — tests inject at the
+  compositor's own entry points; the backend event plumbing is smithay's.
+- SSD header pixels (title text, bevels, buttons) unverified — Phase 2.
 - The **system libwayland server backend nested failure is unrepro'd at
   source level** — we know the symptom precisely (Send-Q stuck) but not the
   why. Phase 7 on the DGX Spark exercises the real backends for the first
@@ -163,7 +206,13 @@ libwayland backend, which does not deliver flushed events nested on this box
 - Exact version pins in root `Cargo.toml` + `Cargo.lock` wayland stack —
   bump deliberately, together, with a nested-tier run.
 - `crates/aiiro-testclient/` must never gain a GL/toolkit dependency.
+- `crates/aiiro-testclient/` must keep real-toolkit configure behavior
+  (ack + fresh-sized buffer + `set_window_geometry` + flush on every
+  configure) — the resize and geometry tests depend on it.
+- `headless::map_headless_output()` must stay mapped in every harness /
+  headless run — without an output, focus/raise silently never fire.
 - `docs/spike-0.md` — append, don't rewrite; it's the dated record.
+- `docs/phase-1.md` — same: append.
 
 ## Guardrails in effect
 
