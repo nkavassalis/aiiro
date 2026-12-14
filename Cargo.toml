@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/aiiro-compositor",
+    "crates/aiiro-testclient",
+]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+
+# Pin policy (PLAN.md §7.2): exact smithay line until the API settles.
+# Vendor source: Smithay/smithay tag v0.7.0 (commit a166cf4, 2025-06-24);
+# anvil was copied into crates/aiiro-compositor and renamed. See docs/spike-0.md.
+[workspace.dependencies]
+smithay = { version = "=0.7.0", default-features = false, features = ["desktop", "wayland_frontend"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
