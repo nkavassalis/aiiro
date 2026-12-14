@@ -29,8 +29,10 @@ pub struct WindowState {
     pub minimized_at: u64,
     /// Roll-up: frame chrome only, client contents hidden.
     pub shaded: bool,
-    /// Stays on all workspaces (state until Phase 4 workspaces exist).
+    /// Stays on ALL desks (4DWM "Stick" — the desk this window ignores).
     pub stuck: bool,
+    /// 4DWM desk (0-based). Assigned from `current_desk` at map time.
+    pub desk: u8,
     /// Stacking preferences set via the frame menu Above/Below.
     pub above: bool,
     pub below: bool,
@@ -298,6 +300,7 @@ impl WindowElement {
                 minimized_at: 0,
                 shaded: false,
                 stuck: false,
+                desk: 0,
                 above: false,
                 below: false,
             })

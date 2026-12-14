@@ -4,6 +4,27 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### Phase 4 — 4DWM desks (2026-12-14, `feat/desks`)
+
+- Desks implemented as **one Space + per-window desk tag + visibility
+  filter** (4DWM desks are window assignments, not viewports — the
+  multi-Space refactor wasn't worth it). `desk_count = 4`, new windows
+  land on the desk they were opened on.
+- **Hard boundaries**: off-desk windows neither render nor hit-test.
+  Every hit-test path must go through `desk_element_under` (or filter
+  with `window_on_current_desk`) — `Space::element_under` is now a
+  footgun (Super+drag hit-tests were converted; any new caller must be
+  too).
+- `Stick` (frame menu) now means what 4DWM meant: visible on ALL desks.
+- Bindings (ORIGINAL — 4DWM switched desks via the Front Panel
+  switcher, which is Phase 5): **Ctrl+Alt+Left/Right** switch desks
+  (wrapping, focuses the topmost window of the new desk);
+  **Ctrl+Alt+Shift+Left/Right** send the focused window to another
+  desk. Shift branches must precede plain ones (same keysym).
+- Minimize-restore jumps to the window's desk (4DWM panel-restore
+  behavior).
+- 4 new nested tests (`tests/desks.rs`) + 1 keybinding unit test.
+
 ### Keyboard operations + minimize stopgap (2026-12-14, `feat/keyboard-ops`)
 
 - **Alt+space** opens the frame menu on the keyboard-focused window

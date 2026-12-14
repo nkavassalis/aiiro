@@ -49,6 +49,8 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         // the surface is not already configured
         let window = WindowElement(Window::new_wayland_window(surface.clone()));
         place_new_window(&mut self.space, self.pointer.current_location(), &window, true);
+        // 4DWM: a new window lives on the desk it was opened on.
+        window.decoration_state().desk = self.current_desk;
         self.note_view_focus(&window);
         self.watch_window_destruction(&window, surface.wl_surface());
 
