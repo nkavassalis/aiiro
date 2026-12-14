@@ -20,7 +20,7 @@ use smithay::utils::{Logical, Point, Size};
 use smithay::{
     desktop::WindowSurface,
     input::keyboard::Keysym,
-    utils::SERIAL_COUNTER,
+    utils::{IsAlive, SERIAL_COUNTER},
 };
 
 use super::WindowElement;
@@ -228,8 +228,19 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             "Minimize" => {
                 // Unmaps the window; the Front Panel (Phase 5) restores
                 // it, as in 4DWM (minimized windows iconify to the panel).
+                // Until then, Super+Shift+Tab is the documented stopgap.
+                let loc = self.space.element_location(window);
                 self.space.unmap_elem(window);
-                window.decoration_state().minimized = true;
+                self.minimize_seq += 1;
+                let seq = self.minimize_seq;
+                let mut state = window.decoration_state();
+                state.minimized = true;
+                state.minimized_loc = loc;
+                state.minimized_at = seq;
+                // The Space only holds MAPPED windows; iconified ones
+                // live in this list until restored (or reaped when dead).
+                self.minimized_windows.retain(|w| w.alive());
+                self.minimized_windows.push(window.clone());
             }
             "Maximize" => {
                 if let Some(toplevel) = window.0.toplevel() {
@@ -297,6 +308,76 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         crate::shell::fixup_positions(&mut self.space, self.pointer.current_location());
         for output in self.space.outputs().cloned().collect::<Vec<_>>() {
             self.backend_data.reset_buffers(&output);
+        }
+    }
+
+    /// Keyboard access to the frame menu (no mouse): open it on the
+    /// keyboard-focused window, anchored under its header bar.
+    /// ORIGINAL convenience in the Motif idiom (Alt+space system menu) —
+    /// no 4DWM reference shows a keyboard-triggered frame menu.
+    pub fn open_frame_menu_for_focused(&mut self) {
+        let focused = self
+            .seat
+            .get_keyboard()
+            .and_then(|kb| kb.current_focus())
+            .and_then(|t| match t {
+                crate::focus::KeyboardFocusTarget::Window(w) => {
+                    self.space.elements().find(|e| e.0 == w).cloned()
+                }
+                _ => None,
+            });
+        if let Some(window) = focused {
+            let Some(loc) = self.space.element_location(&window) else {
+                return;
+            };
+            let at = Point::from((
+                loc.x as f64,
+                (loc.y - aiiro_theme::TOP_CHROME as i32 + aiiro_theme::HEADER_H as i32) as f64,
+            ));
+            self.open_frame_menu(&window, at);
+        }
+    }
+
+    /// Restore the most recently minimized window (Super+Shift+Tab
+    /// stopgap until the Phase-5 Front Panel; 4DWM restored via panel
+    /// icon, which this box has no reference replacement for).
+    pub fn restore_minimized(&mut self) {
+        // Collect minimized windows from the whole desktop: minimized
+        // windows are UNMAPPED, so they are not in the Space — they are
+        // reachable only through the shell's window list. The Space's
+        // elements() misses them; use the keyboard-focusable registry
+        // via space + user_data sweep on every known window instead.
+        self.minimized_windows.retain(|w| w.alive());
+        let mut best: Option<(u64, usize)> = None;
+        for (i, window) in self.minimized_windows.iter().enumerate() {
+            let at = window.decoration_state().minimized_at;
+            match &best {
+                Some((prev, _)) if *prev >= at => {}
+                _ => best = Some((at, i)),
+            }
+        }
+        if let Some((_, idx)) = best {
+            let window = self.minimized_windows.remove(idx);
+            let loc = window
+                .decoration_state()
+                .minimized_loc
+                .unwrap_or_else(|| Point::from((100, 100)));
+            {
+                let mut state = window.decoration_state();
+                state.minimized = false;
+                state.minimized_loc = None;
+            }
+            self.space.map_element(window.clone(), loc, true);
+            if let Some(kb) = self.seat.get_keyboard() {
+                kb.set_focus(
+                    self,
+                    Some(crate::focus::KeyboardFocusTarget::Window(window.0.clone())),
+                    SERIAL_COUNTER.next_serial(),
+                );
+            }
+            for output in self.space.outputs().cloned().collect::<Vec<_>>() {
+                self.backend_data.reset_buffers(&output);
+            }
         }
     }
 

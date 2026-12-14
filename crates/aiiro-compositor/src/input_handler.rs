@@ -72,6 +72,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
             KeyAction::ChangeView => self.change_view(),
 
+            KeyAction::FrameMenu => self.open_frame_menu_for_focused(),
+
+            KeyAction::RestoreMinimized => self.restore_minimized(),
+
             KeyAction::Quit => {
                 info!("Quitting.");
                 self.running.store(false, Ordering::SeqCst);
@@ -1400,6 +1404,12 @@ enum KeyAction {
     Quit,
     /// Cycle keyboard focus to the next (least-recently-used) window
     ChangeView,
+    /// Open the frame menu on the keyboard-focused window (Alt+space,
+    /// Motif idiom — original convenience, no 4DWM reference).
+    FrameMenu,
+    /// Restore the most recently minimized window (stopgap until the
+    /// Phase-5 Front Panel).
+    RestoreMinimized,
     /// Trigger a vt-switch
     VtSwitch(i32),
     /// run a command
@@ -1427,9 +1437,19 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Optio
         Some(KeyAction::VtSwitch(
             (keysym.raw() - xkb::KEY_XF86Switch_VT_1 + 1) as i32,
         ))
+    } else if modifiers.logo && modifiers.shift && keysym == Keysym::Tab {
+        // Super+Shift+Tab = restore the most recently minimized window.
+        // STOPGAP: 4DWM restored from the Front Panel icon; the panel is
+        // Phase 5. Checked BEFORE the logo+Tab branch (same keysym).
+        Some(KeyAction::RestoreMinimized)
     } else if modifiers.logo && keysym == Keysym::Tab {
         // Super+Tab = cycle views (4DWM next window)
         Some(KeyAction::ChangeView)
+    } else if modifiers.alt && !modifiers.logo && !modifiers.ctrl && keysym == Keysym::space {
+        // Alt+space = frame menu on the focused window (Motif system-menu
+        // idiom). ORIGINAL convenience — no 4DWM reference shows a
+        // keyboard-triggered frame menu.
+        Some(KeyAction::FrameMenu)
     } else if modifiers.logo && keysym == Keysym::Return {
         // run terminal
         Some(KeyAction::Run("weston-terminal".into()))
@@ -1485,6 +1505,32 @@ mod keybinding_tests {
             process_keyboard_shortcut(mods(false, false, false, false), keysyms::KEY_Tab.into())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn super_shift_tab_restores_and_beats_super_tab() {
+        assert!(matches!(
+            process_keyboard_shortcut(mods(true, true, false, false), keysyms::KEY_Tab.into()),
+            Some(KeyAction::RestoreMinimized)
+        ));
+        // Without shift it must still be the view cycler.
+        assert!(matches!(
+            process_keyboard_shortcut(mods(true, false, false, false), keysyms::KEY_Tab.into()),
+            Some(KeyAction::ChangeView)
+        ));
+    }
+
+    #[test]
+    fn alt_space_opens_frame_menu() {
+        assert!(matches!(
+            process_keyboard_shortcut(mods(false, false, false, true), keysyms::KEY_space.into()),
+            Some(KeyAction::FrameMenu)
+        ));
+        // Super+space (terminal-ish) must NOT trigger it.
+        assert!(!matches!(
+            process_keyboard_shortcut(mods(true, false, false, false), keysyms::KEY_space.into()),
+            Some(KeyAction::FrameMenu)
+        ));
     }
 
     #[test]

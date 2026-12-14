@@ -166,6 +166,11 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub frame_menu: RefCell<Option<crate::shell::FrameMenuState>>,
     /// The 4DWM menu-driven Move/Size grab (modal, one at a time).
     pub interactive_grab: Option<crate::shell::InteractiveGrab>,
+    /// Monotonic stamp for minimize ordering (restore = most recent first).
+    pub minimize_seq: u64,
+    /// Minimized (UNMAPPED) windows — the Space only holds mapped ones,
+    /// so iconified windows are kept here until restored or destroyed.
+    pub minimized_windows: Vec<crate::shell::WindowElement>,
     pub suppressed_keys: Vec<Keysym>,
     pub cursor_status: CursorImageStatus,
     pub seat_name: String,
@@ -773,6 +778,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             dnd_icon: None,
             frame_menu: RefCell::new(None),
             interactive_grab: None,
+            minimize_seq: 0,
+            minimized_windows: Vec::new(),
             suppressed_keys: Vec::new(),
             cursor_status: CursorImageStatus::default_named(),
             seat_name,

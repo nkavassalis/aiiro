@@ -4,6 +4,22 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### Keyboard operations + minimize stopgap (2026-12-14, `feat/keyboard-ops`)
+
+- **Alt+space** opens the frame menu on the keyboard-focused window
+  (Motif system-menu idiom — ORIGINAL convenience, no 4DWM reference
+  shows a keyboard-triggered frame menu). Fully keyboard-operable from
+  there (↑/↓, Enter, Esc).
+- **Super+Shift+Tab** restores the most recently minimized window —
+  documented STOPGAP until the Phase-5 Front Panel (4DWM restored via
+  the panel icon). Minimized windows now live in a `minimized_windows`
+  list (the Space holds only mapped windows) with their pre-minimize
+  location and a monotonic stamp for most-recent-first restore.
+- README gained a Controls table (first user-facing input doc).
+- 2 new nested tests (frame_menu tier now 12) + 2 keybinding unit tests
+  (lib tier now 5), incl. Super+Shift+Tab beating Super+Tab on the same
+  keysym.
+
 ### Interactive Move / Size grabs — 4DWM's signature interaction (2026-12-14, `feat/interactive-grabs`)
 
 - Frame-menu **Move** and **Size** are live (no longer stubs). Modal

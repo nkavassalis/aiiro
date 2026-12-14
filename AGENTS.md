@@ -167,7 +167,15 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
 5. `render_offscreen` paints the client's exact pixels at the window's
    location and the steel-blue `aiiro_theme::DESKTOP` outside —
    `offscreen_pixels::offscreen_render_shows_client_pixels`.
-6. Click focuses + raises; `Super+Tab` cycles MRU and raises; closing a
+6. Click focuses + raises; `Super+Tab` cycles MRU and raises;
+   `Super+Shift+Tab` restores the most-recently-minimized window
+   (STOPGAP — the Phase-5 Front Panel is the 4DWM restore path; remove
+   the binding then). Minimized windows live in
+   `AnvilState::minimized_windows` (Space holds only mapped windows);
+   keep that list reaped by `IsAlive`. `Alt+space` opens the frame menu
+   on the focused window (Motif idiom, original convenience); the
+   shift+Tab branch must precede logo+Tab in the binding table (same
+   keysym). Closing a
    client unmaps the window and prunes the view ring —
    `state_transitions::click_focus_raise_and_super_tab_cycle`.
 7. Super+left-drag moves a window by the pointer delta; plain drag does
