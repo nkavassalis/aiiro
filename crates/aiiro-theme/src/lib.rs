@@ -235,8 +235,19 @@ fn title_font() -> &'static fontdue::Font {
     })
 }
 
-/// Rasterize `text` and paint it with its top-left at `(x, y)` in `ink`.
-/// Returns the painted (width, height), or `None` if nothing was drawn.
+/// Text smoothing mode. **`Bit` is the era default**: the lossless IRIX
+/// reference has exactly 4 color levels in the title text (pure ink on
+/// face, zero intermediate grays) — X11 core drew 1bpp bitmap glyphs.
+/// `Antialiased` exists for future HiDPI presentation, not for fidelity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Smoothing {
+    Bit,
+    Antialiased,
+}
+
+/// Rasterize `text` and paint it with its top-left at `(x, y)` in `ink`,
+/// with the era-default [`Smoothing::Bit`]. Returns the painted
+/// (width, height), or `None` if nothing was drawn.
 pub fn draw_text(
     px: &mut PixmapMut<'_>,
     x: u32,
@@ -244,6 +255,19 @@ pub fn draw_text(
     text: &str,
     px_size: f32,
     ink: PremultipliedColorU8,
+) -> Option<(u32, u32)> {
+    draw_text_smoothed(px, x, y, text, px_size, ink, Smoothing::Bit)
+}
+
+/// [`draw_text`] with explicit smoothing.
+pub fn draw_text_smoothed(
+    px: &mut PixmapMut<'_>,
+    x: u32,
+    y: u32,
+    text: &str,
+    px_size: f32,
+    ink: PremultipliedColorU8,
+    smoothing: Smoothing,
 ) -> Option<(u32, u32)> {
     let font = title_font();
     // `y` is the TOP of the text box. Glyphs are placed on the font's
@@ -287,17 +311,28 @@ pub fn draw_text(
                 }
                 let idx = (iy * px.width() + ix) as usize;
                 let dst = &mut px.pixels_mut()[idx];
-                let a = coverage as u16;
-                let blend = |d: u8, s: u8| -> u8 {
-                    ((s as u16 * a + d as u16 * (255 - a)) / 255) as u8
-                };
-                *dst = PremultipliedColorU8::from_rgba(
-                    blend(dst.red(), ink.red()),
-                    blend(dst.green(), ink.green()),
-                    blend(dst.blue(), ink.blue()),
-                    255,
-                )
-                .expect("opaque blend is valid");
+                match smoothing {
+                    // 1bpp: threshold, no intermediate levels — matches
+                    // the reference's exactly-two-levels-per-glyph look.
+                    Smoothing::Bit => {
+                        if coverage >= 128 {
+                            *dst = ink;
+                        }
+                    }
+                    Smoothing::Antialiased => {
+                        let a = coverage as u16;
+                        let blend = |d: u8, s: u8| -> u8 {
+                            ((s as u16 * a + d as u16 * (255 - a)) / 255) as u8
+                        };
+                        *dst = PremultipliedColorU8::from_rgba(
+                            blend(dst.red(), ink.red()),
+                            blend(dst.green(), ink.green()),
+                            blend(dst.blue(), ink.blue()),
+                            255,
+                        )
+                        .expect("opaque blend is valid");
+                    }
+                }
             }
         }
         max_h = max_h.max(metrics.height as u32);
@@ -435,4 +470,193 @@ fn draw_glyph(px: &mut PixmapMut<'_>, bx: u32, by: u32, button: Button, ink: Pre
             fill(px, gx + gs - 1, gy, 1, gs, ink);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Frame menu (the canonical 4DWM interaction: click the frame, get
+// Move / Size / Minimize / Maximize / Shade / Stick / Above / Below / Close)
+//
+// ORIGINAL DESIGN, in the measured visual language (black outline, gray
+// palette, bevels, italic Heros — menu text is italic everywhere in the
+// reference: Netscape's menu bar, the Toolchest). The reverse-video
+// selected item is the era-standard Motif idiom, NOT reference-verified:
+// no 4DWM menu-open screenshot in tests/reference/ yet. When one arrives,
+// measure it and update these tokens + tests together.
+// ---------------------------------------------------------------------------
+
+/// Menu / dialog face — IRIX silver `#C0C0C0`. Measured from the Toolchest
+/// menu-open frame and the "Shut Down the System" dialog body of
+/// `tests/reference/video-Dr6ShfOED1o-*.png` (YouTube 360p, black floor
+/// ~35, so 216 ⇒ ~191 true ⇒ `#C0C0C0`). NOTE: this is the DIALOG/MENU
+/// face and is lighter than the inactive title-bar gray `#808080` — they
+/// are genuinely different surfaces, do not unify them.
+pub const MENU_FACE: [u8; 3] = [0xC0, 0xC0, 0xC0];
+pub const MENU_HILITE: [u8; 3] = [0xE8, 0xE8, 0xE8];
+pub const MENU_SHADOW: [u8; 3] = [0x70, 0x70, 0x70];
+/// Selected menu item: reverse video (original choice, see note above).
+pub const MENU_SELECT_BG: [u8; 3] = [0x00, 0x00, 0x00];
+pub const MENU_SELECT_FG: [u8; 3] = [0xFF, 0xFF, 0xFF];
+/// Disabled item text (etched: hilite shadow-offset, face base).
+pub const MENU_DISABLED: [u8; 3] = [0x6E, 0x6E, 0x6E];
+
+/// One row of a frame menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuItem {
+    pub label: String,
+    pub enabled: bool,
+    /// Draw a separator line above this item (group boundary).
+    pub separator_before: bool,
+    /// Leading check mark (toggle items like Stick, measured from the
+    /// Toolchest's checked items).
+    pub checked: bool,
+    /// Trailing submenu arrow ▸ (measured from the Toolchest's Customize ▸).
+    pub submenu: bool,
+}
+
+impl MenuItem {
+    pub fn item(label: &str) -> Self {
+        Self {
+            label: label.to_string(),
+            enabled: true,
+            separator_before: false,
+            checked: false,
+            submenu: false,
+        }
+    }
+    pub fn separator(label: &str) -> Self {
+        Self {
+            label: label.to_string(),
+            enabled: false,
+            separator_before: true,
+            checked: false,
+            submenu: false,
+        }
+    }
+    pub fn with_check(mut self) -> Self {
+        self.checked = true;
+        self
+    }
+    pub fn with_submenu(mut self) -> Self {
+        self.submenu = true;
+        self
+    }
+}
+
+/// Row height including the inter-row bevel.
+pub const MENU_ITEM_H: u32 = 20;
+/// Horizontal text inset inside the menu.
+pub const MENU_PAD: u32 = 10;
+/// Vertical inset above the first row.
+pub const MENU_PAD_V: u32 = 3;
+/// Menu font size — same italic Heros as the title bar.
+pub const MENU_PX: f32 = 13.0;
+
+/// The canonical 4DWM frame-menu item list (labels are the era's; the
+/// rendering is ours).
+pub fn frame_menu_items() -> Vec<MenuItem> {
+    let mut v = vec![
+        MenuItem::item("Move"),
+        MenuItem::item("Size"),
+        MenuItem::item("Minimize"),
+        MenuItem::item("Maximize"),
+        MenuItem::item("Shade"),
+        MenuItem::item("Stick"),
+        MenuItem::item("Above"),
+        MenuItem::item("Below"),
+        MenuItem::item("Close"),
+    ];
+    v.push(MenuItem::separator("Extras"));
+    v
+}
+
+/// Pixel size of a menu with `n` items (width fits `widest label`).
+pub fn menu_size(items: &[MenuItem], widest_label_px: f32) -> (u32, u32) {
+    let w = widest_label_px.ceil() as u32 + 2 * MENU_PAD + 2 * OUTLINE_PX + 8;
+    let h = MENU_PAD_V * 2 + MENU_ITEM_H * items.len() as u32 + 2 * OUTLINE_PX;
+    (w, h)
+}
+
+/// Which item covers `(x, y)` in a menu of `n` items — same row math as
+/// [`draw_menu`], so painting and hit-testing cannot disagree.
+pub fn hit_test_menu(n_items: usize, x: u32, y: u32, width: u32) -> Option<usize> {
+    let inset = OUTLINE_PX;
+    if x < inset || x >= width - inset || y < inset + MENU_PAD_V {
+        return None;
+    }
+    let row = (y - inset - MENU_PAD_V) / MENU_ITEM_H;
+    if (row as usize) < n_items {
+        Some(row as usize)
+    } else {
+        None
+    }
+}
+
+/// Paint a frame menu. `selected` gets reverse video (keyboard nav);
+/// `hovered` is treated identically (pointer). Disabled items are etched.
+pub fn draw_menu(items: &[MenuItem], width: u32, selected: Option<usize>, hovered: Option<usize>) -> Pixmap {
+    let height = MENU_PAD_V * 2 + MENU_ITEM_H * items.len() as u32 + 2 * OUTLINE_PX;
+    let mut pixmap = Pixmap::new(width, height).expect("valid size");
+    let mut px = pixmap.as_mut();
+    let pal = Palette { face: MENU_FACE, hilite: MENU_HILITE, shadow: MENU_SHADOW };
+
+    fill(&mut px, 0, 0, width, height, pc(MENU_FACE));
+    // Black outline + raised bevel inside, like the frame itself.
+    let black = pc(OUTLINE);
+    fill(&mut px, 0, 0, width, OUTLINE_PX, black);
+    fill(&mut px, 0, height - OUTLINE_PX, width, OUTLINE_PX, black);
+    fill(&mut px, 0, 0, OUTLINE_PX, height, black);
+    fill(&mut px, width - OUTLINE_PX, 0, OUTLINE_PX, height, black);
+    draw_bevel(&mut px, (OUTLINE_PX, OUTLINE_PX, width - 2 * OUTLINE_PX, height - 2 * OUTLINE_PX), 1, false, pal);
+
+    let inset = OUTLINE_PX;
+    for (i, it) in items.iter().enumerate() {
+        let row_y = inset + MENU_PAD_V + (i as u32) * MENU_ITEM_H;
+        if it.separator_before {
+            // Etched separator: shadow line then hilite line.
+            fill(&mut px, inset + 2, row_y + 3, width - 2 * inset - 4, 1, pc(MENU_SHADOW));
+            fill(&mut px, inset + 2, row_y + 4, width - 2 * inset - 4, 1, pc(MENU_HILITE));
+            continue;
+        }
+        let is_sel = selected == Some(i) || hovered == Some(i);
+        if is_sel {
+            fill(&mut px, inset + 2, row_y + 1, width - 2 * inset - 4, MENU_ITEM_H - 2, pc(MENU_SELECT_BG));
+        }
+        let ink_rgb = if is_sel {
+            MENU_SELECT_FG
+        } else if it.enabled {
+            INK
+        } else {
+            MENU_DISABLED
+        };
+        let ink = pc(ink_rgb);
+        let th = text_box_height(MENU_PX);
+        let ty = row_y + (MENU_ITEM_H - th) / 2;
+        draw_text(&mut px, inset + MENU_PAD, ty, &it.label, MENU_PX, ink);
+        // Leading check mark ✓ in the left gutter (measured: Toolchest
+        // checked items). Explicit pixels — the first attempt drew two
+        // strokes that did not share their vertex and rendered as two
+        // disconnected smudges (Nick, 2026-12-14).
+        if it.checked {
+            let cx = inset + 2;
+            let cy = row_y + (MENU_ITEM_H - 5) / 2;
+            const CHECK: [(u32, u32); 7] =
+                [(0, 2), (1, 3), (2, 4), (3, 3), (4, 2), (5, 1), (6, 0)];
+            for (dx, dy) in CHECK {
+                fill(&mut px, cx + dx, cy + dy, 1, 1, pc(ink_rgb));
+            }
+        }
+        // Trailing submenu arrow ▸.
+        if it.submenu {
+            let ax = width - inset - 8;
+            let ay = row_y + MENU_ITEM_H / 2 - 3;
+            for r in 0..7u32 {
+                let w = 4i32 - (r as i32 - 3).abs();
+                if w > 0 {
+                    fill(&mut px, ax, ay + r, w as u32, 1, pc(ink_rgb));
+                }
+            }
+        }
+    }
+
+    pixmap
 }

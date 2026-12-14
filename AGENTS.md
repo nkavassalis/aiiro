@@ -38,7 +38,11 @@ crates/aiiro-theme/          4DWM theme: tokens + SSD frame painter — pure fun
   src/bin/theme-diff.rs      golden-image diff of all decoration states (AIIRO_BLESS=1 to bless)
   tests/pixels.rs            exact-color asserts vs the IRIX reference: outline,
                              tan/gray bars, two buttons, baseline-correct italic,
-                             determinism
+                             frame menu, determinism
+  src/lib.rs (menu section)  frame menu painter — face #C0C0C0 MEASURED from
+                             tests/reference/video-Dr6ShfOED1o-*.png; reverse-
+                             video selection is era-standard Motif idiom, NOT
+                             IRIX-verified (see the note there before "fixing")
   tests/golden/*.png         our own blessed renders (never SGI/IRIX assets)
 crates/aiiro-compositor/     the compositor (Smithay anvil v0.7.0 copy, renamed anvil:: → aiiro::)
   src/state.rs               AnvilState + init(); calloop wiring, view ring, dead-window reap

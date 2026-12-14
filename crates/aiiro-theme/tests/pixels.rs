@@ -235,3 +235,166 @@ fn glyphs_share_a_baseline_not_bitmap_tops() {
         "g (bottom {g_bot}) must descend below baseline-sitting H (bottom {h_bot})"
     );
 }
+
+// --- Frame menu (original design in the measured language; see the note
+// in lib.rs — reverse-video selection is era-standard, NOT IRIX-verified) --
+
+fn menu_pm(selected: Option<usize>) -> (tiny_skia::Pixmap, u32) {
+    let items = frame_menu_items();
+    let widest = items.iter().map(|i| measure_text(&i.label, MENU_PX)).fold(0f32, f32::max);
+    let (w, _h) = menu_size(&items, widest);
+    (draw_menu(&items, w, selected, None), w)
+}
+
+#[test]
+fn menu_outline_bevel_and_rows() {
+    let (pm, w) = menu_pm(None);
+    let h = pm.height();
+    // Black outline on all sides.
+    assert_eq!(px(&pm, w / 2, 0), (0, 0, 0, 255), "menu top outline");
+    assert_eq!(px(&pm, w / 2, h - 1), (0, 0, 0, 255), "menu bottom outline");
+    assert_eq!(px(&pm, 0, h / 2), (0, 0, 0, 255), "menu left outline");
+    assert_eq!(px(&pm, w - 1, h / 2), (0, 0, 0, 255), "menu right outline");
+    // Menu face is the gray family, not tan.
+    assert_eq!(
+        px(&pm, w - 6, 2 + MENU_PAD_V + MENU_ITEM_H / 2),
+        (MENU_FACE[0], MENU_FACE[1], MENU_FACE[2], 255),
+        "menu face gray"
+    );
+    // Every item label paints ink in its row (Move..Close = rows 0..8).
+    let items = frame_menu_items();
+    for (i, it) in items.iter().enumerate() {
+        if !it.enabled {
+            continue;
+        }
+        let row_y = OUTLINE_PX + MENU_PAD_V + (i as u32) * MENU_ITEM_H;
+        let ink = ((OUTLINE_PX + MENU_PAD)..(OUTLINE_PX + MENU_PAD + 50)).any(|x| {
+            ((row_y + 2)..(row_y + MENU_ITEM_H - 2)).any(|y| {
+                let (r, g, b, a) = px(&pm, x, y);
+                a > 128 && r < 60 && g < 60 && b < 60
+            })
+        });
+        assert!(ink, "item '{}' has no label ink", it.label);
+    }
+    // Separator row: etched pair (shadow then hilite) across the row.
+    let sep_idx = items.iter().position(|i| i.separator_before).expect("separator");
+    let sep_y = OUTLINE_PX + MENU_PAD_V + (sep_idx as u32) * MENU_ITEM_H;
+    assert_eq!(
+        px(&pm, w / 2, sep_y + 3),
+        (MENU_SHADOW[0], MENU_SHADOW[1], MENU_SHADOW[2], 255),
+        "etched separator shadow"
+    );
+    assert_eq!(
+        px(&pm, w / 2, sep_y + 4),
+        (MENU_HILITE[0], MENU_HILITE[1], MENU_HILITE[2], 255),
+        "etched separator hilite"
+    );
+}
+
+#[test]
+fn menu_selected_is_reverse_video_and_hit_tests_agree() {
+    let (pm, w) = menu_pm(Some(2)); // "Minimize"
+    let row_y = OUTLINE_PX + MENU_PAD_V + 2 * MENU_ITEM_H;
+    // Selected row background is black (reverse video) right of the text.
+    assert_eq!(px(&pm, w - 8, row_y + MENU_ITEM_H / 2), (0, 0, 0, 255), "selected reverse video");
+    // White label ink inside the selected row.
+    let white = ((OUTLINE_PX + MENU_PAD)..(OUTLINE_PX + MENU_PAD + 60)).any(|x| {
+        ((row_y + 2)..(row_y + MENU_ITEM_H - 2)).any(|y| {
+            let (r, g, b, _a) = px(&pm, x, y);
+            r > 200 && g > 200 && b > 200
+        })
+    });
+    assert!(white, "selected label is white on black");
+    // Unselected row 0 is normal: black ink on gray.
+    let row0 = OUTLINE_PX + MENU_PAD_V;
+    assert_eq!(px(&pm, w - 8, row0 + MENU_ITEM_H / 2), (MENU_FACE[0], MENU_FACE[1], MENU_FACE[2], 255));
+
+    // hit_test_menu maps y to the same rows the painter used.
+    for i in 0..9usize {
+        let y = OUTLINE_PX + MENU_PAD_V + (i as u32) * MENU_ITEM_H + MENU_ITEM_H / 2;
+        assert_eq!(hit_test_menu(9, w / 2, y, w), Some(i), "row {i}");
+    }
+    assert_eq!(hit_test_menu(9, w / 2, 0, w), None, "outline is not an item");
+    assert_eq!(hit_test_menu(9, 0, row_y, w), None, "left outline is not an item");
+}
+
+#[test]
+fn menu_check_and_submenu_glyphs() {
+    let items = vec![
+        MenuItem::item("Stick").with_check(),
+        MenuItem::item("Extras").with_submenu(),
+        MenuItem::item("Plain"),
+    ];
+    let widest = items.iter().map(|i| measure_text(&i.label, MENU_PX)).fold(0f32, f32::max);
+    let (w, _h) = menu_size(&items, widest);
+    let pm = draw_menu(&items, w, None, None);
+    let ink_in = |x0: u32, x1: u32, row: usize| -> bool {
+        let row_y = OUTLINE_PX + MENU_PAD_V + (row as u32) * MENU_ITEM_H;
+        (x0..x1).any(|x| {
+            ((row_y + 2)..(row_y + MENU_ITEM_H - 2)).any(|y| {
+                let (r, g, b, a) = px(&pm, x, y);
+                a > 128 && r < 80 && g < 80 && b < 80
+            })
+        })
+    };
+    // Check mark occupies the left gutter of row 0 (before the text pad).
+    assert!(ink_in(OUTLINE_PX + 1, OUTLINE_PX + 8, 0), "check mark in gutter");
+    // Exact shape: the 7-px ✓ has its vertex at (inset+2+2, row_y+(H-5)/2+4)
+    // with both arms present at their endpoints (guards the disconnected-
+    // strokes regression).
+    let row0_y = OUTLINE_PX + MENU_PAD_V;
+    let is_ink = |x: u32, y: u32| {
+        let (r, g, b, a) = px(&pm, x, y);
+        a > 128 && r < 80 && g < 80 && b < 80
+    };
+    let cx = OUTLINE_PX + 2;
+    let cy = row0_y + (MENU_ITEM_H - 5) / 2;
+    for (dx, dy) in [(0u32, 2u32), (1, 3), (2, 4), (3, 3), (4, 2), (5, 1), (6, 0)] {
+        assert!(is_ink(cx + dx, cy + dy), "check pixel ({dx},{dy}) missing");
+    }
+    // Submenu arrow occupies the right edge of row 1.
+    assert!(ink_in(w - OUTLINE_PX - 10, w - OUTLINE_PX - 1, 1), "submenu arrow at right");
+    // Plain item: neither gutter has ink.
+    assert!(!ink_in(OUTLINE_PX + 1, OUTLINE_PX + 8, 2), "plain has no check");
+    assert!(!ink_in(w - OUTLINE_PX - 10, w - OUTLINE_PX - 1, 2), "plain has no arrow");
+}
+
+#[test]
+fn bit_text_is_1bpp_and_aa_text_is_not() {
+    // The lossless IRIX reference has exactly 4 color levels in title
+    // text (ink on face, zero grays) — our default must match: on a
+    // solid face, bit text produces ONLY {ink, face}. AA text must
+    // produce intermediate levels (that's what it's for).
+    use aiiro_theme::Smoothing;
+    let ink = tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 0, 255).unwrap();
+
+    let render = |sm: Smoothing| -> tiny_skia::Pixmap {
+        let mut pm = tiny_skia::Pixmap::new(120, 20).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(
+            ACTIVE_FACE[0], ACTIVE_FACE[1], ACTIVE_FACE[2], 255,
+        ));
+        {
+            let mut m = pm.as_mut();
+            draw_text_smoothed(&mut m, 2, 2, "Agp 14", TITLE_PX, ink, sm);
+        }
+        pm
+    };
+    let distinct = |pm: &tiny_skia::Pixmap| -> Vec<(u8, u8, u8)> {
+        let mut v: Vec<_> = pm
+            .pixels()
+            .iter()
+            .map(|p| (p.red(), p.green(), p.blue()))
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect();
+        v.sort();
+        v
+    };
+    let bit = distinct(&render(Smoothing::Bit));
+    assert_eq!(
+        bit.len(), 2,
+        "bit text must be exactly ink/face, got {bit:?}"
+    );
+    let aa = distinct(&render(Smoothing::Antialiased));
+    assert!(aa.len() > 4, "aa text must have intermediate levels, got {}", aa.len());
+}
