@@ -15,11 +15,12 @@ name = "aiiro-compositor"
 path = "src/main.rs"
 
 [dependencies]
+aiiro-theme = { path = "../aiiro-theme" }
 bitflags = "2"
 rand = "0.8"
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-thiserror = "1"
+thiserror = { version = "1", optional = true }
 xkbcommon = "0.8.0"
 profiling = "1.0"
 
@@ -57,7 +58,8 @@ udev = [
     "smithay/renderer_gl",
     "smithay/renderer_multi",
     "xcursor",
+    "dep:thiserror",
 ]
 # Phase 6:
-xwayland = ["smithay/xwayland", "x11rb", "smithay/x11rb_event_source", "xcursor"]
+xwayland = ["smithay/xwayland", "x11rb", "smithay/x11rb_event_source", "xcursor", "dep:thiserror"]
 debug = ["fps_ticker", "image/png"]

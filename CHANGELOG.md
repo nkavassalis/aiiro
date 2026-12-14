@@ -4,6 +4,40 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### Phase 2 — SSD engine + 4DWM theme (2026-12-14)
+
+- **`aiiro-theme` crate**: the 4DWM frame painter as pure functions to
+  pixels (tiny-skia + fontdue only, no wayland link), **measured pixel-by-
+  pixel from Nick's IRIX 6.5 reference screenshot** (`tests/reference/`,
+  local-only): tan `#A59F80` active title bar / solid gray `#808080`
+  inactive (no stipple — the memory-based first draft was wrong and the
+  fidelity checklist is corrected), 1px black outline + bar separators,
+  2px raised border strip, **two** black-outlined buttons (minimize left,
+  realize right — no close/menu button), left-aligned **italic** title in
+  **bundled TeX Gyre Heros Italic** (GUST Font License committed;
+  fontdue, no fontconfig, byte-deterministic), steel-blue `#4C719E`
+  desktop.
+- **Compositor SSD**: `render_offscreen` paints the themed frame around
+  the content hole (focus-driven active/inactive, hover, xdg title)
+  instead of the anvil demo bar.
+- **Decoration negotiation tested**: `aiiro-testclient --ssd` requests
+  server-side mode via `zxdg_decoration_manager_v1`; nested tests assert
+  `is_ssd` + outline/tan/realize-outline/left-aligned-title-ink/content
+  pixels.
+- **`theme-diff`** golden-image binary: six decoration states byte-compared
+  against committed `tests/golden/` (zero tolerance — rendering is
+  deterministic); `AIIRO_BLESS=1` re-blesses only after Nick's sign-off.
+- **Baseline rendering regression caught in review** (Nick): per-glyph
+  bitmap-top alignment floated round letters; then `baseline − ymin`
+  shifted runs down a cap height. fontdue `ymin` is the bbox **bottom**
+  above baseline → top = `baseline − (ymin + height)`. Pinned by a pixel
+  test (`glyphs_share_a_baseline_not_bitmap_tops`).
+- **gitignore fix**: goldens were being ignored (never committed with the
+  first Phase-2 push) while IRIX reference crops were *un*-ignored — both
+  directions corrected and verified.
+- Naming prose fixed: 藍色 (*ai-iro*) is **indigo**, not "blue"
+  (README/PLAN).
+
 ### Phase 1 — minimal compositor: first real pixels (2026-12-14)
 
 - **CPU rendering**: `render_offscreen` (tiny-skia) paints the IRIX-gray

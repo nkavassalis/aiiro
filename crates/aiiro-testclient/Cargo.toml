@@ -8,6 +8,6 @@ description = "Minimal xdg-shell client used by the aiiro nested integration tie
 
 [dependencies]
 wayland-client = { version = "0.31", default-features = false }
-wayland-protocols = { version = "0.32", features = ["client"] }
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 libc = "0.2"
 tempfile = "3"

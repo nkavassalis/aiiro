@@ -3,8 +3,8 @@
 *A 4DWM-style Wayland compositor in native Rust — the beveled-gray look of SGI's
 4D Window Manager on a modern Linux desktop.*
 
-`aiiro (藍色)` means "blue" — a nod to the Indigo-era machines whose window manager
-this recreates. It is **not** an IRIX emulator: it is a real, modern Wayland
+`aiiro (藍色)` — *ai-iro*, Japanese for **indigo** — is a nod to the Indigo-era
+machines whose window manager this recreates (SGI's Indigo2 line, IRIX 6.x). It is **not** an IRIX emulator: it is a real, modern Wayland
 compositor (built on [Smithay](https://smithay.github.io/)) whose decorations,
 window operations, and overall feel are a careful re-creation of 4DWM — server-side
 frames with 2px bevels, stippled inactive title bars, the Motif-style frame menu

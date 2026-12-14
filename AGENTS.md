@@ -10,8 +10,10 @@ before anything is pushed — see the `ship-gate` skill.
 ## Purpose
 
 A native-Rust Wayland compositor that reproduces the look and feel of SGI's
-4DWM (4D Window Manager) on modern Linux: stippled/gradient server-side
-decorations, the IRIX-gray palette, Front Panel, the whole aesthetic. Single
+4DWM (4D Window Manager) on modern Linux: the measured 4DWM frame
+(tan active / gray inactive title bars, black outline, two beveled
+buttons — see PLAN §3 and `aiiro-theme`), steel-blue desktop, Front
+Panel, the whole aesthetic. Single
 user (Nick), personal project, honesty over completeness — every claim in
 docs must be something we actually ran. **Spirit: an affectionate,
 from-scratch re-implementation — never a reskin of somebody else's
@@ -27,6 +29,17 @@ file for routine work.
 PLAN.md                      phase plan (0–8), fidelity checklist, risks — the source of truth
 docs/spike-0.md              Phase-0 verdict: exact crate versions, commands, the four real bugs
 docs/phase-1.md              Phase-1 verdict: what shipped, commands run, the eight scars
+docs/phase-2.md              Phase-2 verdict: theme crate, goldens, the eight scars,
+                             the reference-measured color table
+crates/aiiro-theme/          4DWM theme: tokens + SSD frame painter — pure functions to pixels,
+                             NO wayland link (tiny-skia + fontdue only)
+  assets/texgyreheros-italic.otf  bundled title font — ITALIC (GUST Font License
+                             text committed); bold kept for future chrome
+  src/bin/theme-diff.rs      golden-image diff of all decoration states (AIIRO_BLESS=1 to bless)
+  tests/pixels.rs            exact-color asserts vs the IRIX reference: outline,
+                             tan/gray bars, two buttons, baseline-correct italic,
+                             determinism
+  tests/golden/*.png         our own blessed renders (never SGI/IRIX assets)
 crates/aiiro-compositor/     the compositor (Smithay anvil v0.7.0 copy, renamed anvil:: → aiiro::)
   src/state.rs               AnvilState + init(); calloop wiring, view ring, dead-window reap
   src/headless.rs            HeadlessData (no-output Backend) + map_headless_output() — REQUIRED
@@ -34,7 +47,7 @@ crates/aiiro-compositor/     the compositor (Smithay anvil v0.7.0 copy, renamed 
   src/shell/mod.rs           CompositorHandler — wl_surface commit; initial configure send
   src/shell/xdg.rs           XdgShellHandler — new_toplevel/popups, move/resize grabs
   src/render.rs              output render loop (GL backends only)
-  src/render_offscreen.rs    tiny-skia CPU compositor: desktop + SSD header + client buffers
+  src/render_offscreen.rs    tiny-skia CPU compositor: desktop + themed SSD frame + client buffers
   src/x11.rs src/winit.rs    windowed dev backends (feature-gated)
   src/udev.rs                bare-metal backend (Phase 7, feature-gated)
   src/bin/aiiro-headless.rs  nested test host: dispatch + flush_clients loop, screenshot
@@ -67,8 +80,10 @@ You should see the server print `WAYLAND_DISPLAY=...` and the client print
 ## How to run the tests
 
 ```bash
-cargo test -p aiiro-compositor --no-default-features   # nested tier: 3 unit + 7 nested tests
+cargo test -p aiiro-compositor --no-default-features   # nested tier: 3 unit + 10 nested tests
 cargo test -p aiiro-compositor                         # default features: nested tests self-SKIP
+cargo test -p aiiro-theme                              # 8 hermetic pixel tests
+cargo run  -p aiiro-theme --bin theme-diff             # goldens byte-diff (must be 0)
 ```
 
 Current state (2026-12-14): all green under `--no-default-features`; nested
@@ -139,9 +154,9 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
 4. The test client reads the socket via `prepare_read()`/`read()` and
    flushes after every commit — `dispatch_pending()` alone neither reads
    nor flushes (wayland-client 0.31 semantics); regression = nested test
-   times out or the pixel test renders desktop gray.
+   times out or the pixel test renders desktop blue where content belongs.
 5. `render_offscreen` paints the client's exact pixels at the window's
-   location and the IRIX desktop gray outside —
+   location and the steel-blue `aiiro_theme::DESKTOP` outside —
    `offscreen_pixels::offscreen_render_shows_client_pixels`.
 6. Click focuses + raises; `Super+Tab` cycles MRU and raises; closing a
    client unmaps the window and prunes the view ring —
@@ -149,8 +164,27 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
 7. Super+left-drag moves a window by the pointer delta; plain drag does
    not; Super+right-drag resizes from the bottom-right —
    `super_drag_move` (both tests).
-8. `aiiro-theme` (when it lands, Phase 2) must not link wayland — pure
-   functions to pixels, unit-testable. (not automated yet)
+8. `aiiro-theme` must not link wayland — deps are tiny-skia + fontdue only;
+   pure functions to pixels. (Cargo.toml-review enforced; `cargo tree -p
+   aiiro-theme` must show no wayland crates.)
+9. Theme chrome geometry == compositor SSD geometry:
+   `aiiro_theme::TOP_CHROME == crate::shell::HEADER_BAR_HEIGHT` —
+   `offscreen_pixels::ssd_chrome_height_matches_compositor`.
+10. An `--ssd` client gets the themed frame: compositor reports
+    `decoration_state().is_ssd` AND the render shows the 1px black outline,
+    tan active bar, black-outlined realize button, left-aligned title ink
+    after minimize, and content in the hole —
+    `offscreen_pixels::ssd_window_gets_themed_frame`.
+11. Theme rendering is byte-deterministic (bundled font, no fontconfig) and
+    goldens must match with **zero** differing bytes —
+    `pixels::rendering_is_deterministic` + `theme-diff`.
+12. Title glyphs share the font **baseline** (top = `baseline − (ymin +
+    height)` in fontdue terms) — caps rise above x-height, `g` descends —
+    `pixels::glyphs_share_a_baseline_not_bitmap_tops`. **Theme colors are
+    pinned to the values measured from `tests/reference/Irixnetscape.png`
+    (tan `#A59F80` active / gray `#808080` inactive, black outline,
+    steel-blue `#4C719E` desktop) by the pixel tests — do not "tidy" them
+    back to the old gray/stipple guesswork.**
 
 ## Conventions
 
@@ -172,12 +206,19 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
 - Rendering is CPU/offscreen only (tiny-skia → `Pixmap`/PNG). A windowed
   GPU/GBM presentation path is Phase 7; the winit/x11 presentation path is
   un-exercised (no GPU here).
-- Decoration negotiation (`zxdg_decoration_manager_v1`) untested — the
-  make-or-break SSD bet, first touch Phase 2. The offscreen renderer
-  already paints an SSD header bar for SSD-mode windows; no test client
-  requests SSD yet.
-- `thiserror` warns as unused without `--features udev` (used only in
-  `udev.rs`/`cursor.rs`) — harmless, keep until Phase 7 sorts it.
+- SSD button **press** from a real pointer press is not wired (hover is);
+  pressed visuals are theme-unit-tested and in the goldens only. Corner
+  grips (vs Super+right anywhere) also still open — decide with Nick when
+  the frame menu lands.
+- Theme colors are **measured** from one reference screenshot
+  (`tests/reference/Irixnetscape.png`); pressed/hover treatments are NOT
+  in any reference yet. Nudge tokens in `aiiro-theme/src/lib.rs` (pixel
+  tests will fail if you drift from measured values — update them only
+  with a new measurement) and re-bless goldens (`AIIRO_BLESS=1 cargo run
+  -p aiiro-theme --bin theme-diff`), never bless blindly.
+- The GL renderer (`render.rs`, real hardware) still draws the anvil SSD
+  colors — wiring `aiiro-theme` there is Phase 7 (needs the Spark; this box
+  has no GPU).
 
 ## Testing limitations / unverified
 
@@ -186,7 +227,12 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
 - **Real-device input plumbing** (libinput → `on_pointer_button` /
   `process_keyboard_shortcut`) is untested — tests inject at the
   compositor's own entry points; the backend event plumbing is smithay's.
-- SSD header pixels (title text, bevels, buttons) unverified — Phase 2.
+- **Theme colors are measured from one reference screenshot**
+  (`tests/reference/Irixnetscape.png`, provided by Nick 2026-12-14) —
+  single-window-state coverage: pressed/hover chrome and the frame menu
+  remain unverified against IRIX until more crops arrive.
+- SSD button press visuals from real pointer input, and the GL renderer's
+  SSD path, are unverified (see Known issues).
 - The **system libwayland server backend nested failure is unrepro'd at
   source level** — we know the symptom precisely (Send-Q stuck) but not the
   why. Phase 7 on the DGX Spark exercises the real backends for the first

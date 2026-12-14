@@ -1,6 +1,9 @@
 /target
+# PNGs are generated artifacts by default. Two exceptions, both explicit:
+# our own blessed goldens may be committed; IRIX reference screenshots may
+# NEVER be committed (AGENTS.md legal line).
 *.png
-!tests/reference/**/*.png
+!crates/aiiro-theme/tests/golden/**/*.png
 tests/screenshots/
 .env
 LOCAL-NOTES.md
