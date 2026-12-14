@@ -79,7 +79,15 @@ fn main() {
     let (fw, fh) = frame_size(280, 100);
     let mut failures = 0;
     // The frame menu (original design — see lib.rs note) gets goldens too.
-    let menu_items = aiiro_theme::frame_menu_items();
+    let mut menu_items = aiiro_theme::frame_menu_items();
+    // Exercise the check + submenu affordances in the golden (Stick is a
+    // real toggle; the trailing Extras group carries a submenu example).
+    if let Some(stick) = menu_items.iter_mut().find(|i| i.label == "Stick") {
+        stick.checked = true;
+    }
+    if let Some(extras) = menu_items.iter_mut().find(|i| i.label == "Extras") {
+        extras.submenu = true;
+    }
     let menu_widest = menu_items
         .iter()
         .map(|i| aiiro_theme::measure_text(&i.label, aiiro_theme::MENU_PX))

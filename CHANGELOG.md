@@ -16,6 +16,15 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
   NOT IRIX-verified (no menu-open screenshot in `tests/reference/` yet).
   Goldens `frame_menu[_hover].png`; 2 new pixel tests (10 total).
 - Pressed/hover chrome remain original-but-in-style (documented as such).
+- **Video reference mined** (Nick's link, YouTube `Dr6ShfOED1o`, IRIX 6.5
+  on real INDY hardware): Toolchest menus-open frame + "Shut Down the
+  System" dialog frame saved to `tests/reference/` (gitignored). Measured
+  corrections: menu/dialog face is IRIX silver **`#C0C0C0`** (was
+  `#808080` — too dark; calibrated for the video's ~35 black floor),
+  separator etch direction confirmed, check-mark gutter and submenu ▸
+  added to `MenuItem` (measured from the Toolchest). Active dialog title
+  bar confirmed tan + italic. Reverse-video selection still unverified
+  (no selected item in any capture).
 
 ### Phase 2 — SSD engine + 4DWM theme (2026-12-14)
 

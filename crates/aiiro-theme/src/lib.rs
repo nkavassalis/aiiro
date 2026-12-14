@@ -449,10 +449,15 @@ fn draw_glyph(px: &mut PixmapMut<'_>, bx: u32, by: u32, button: Button, ink: Pre
 // measure it and update these tokens + tests together.
 // ---------------------------------------------------------------------------
 
-/// Menu background base (same gray family as the inactive bar).
-pub const MENU_FACE: [u8; 3] = [0x80, 0x80, 0x80];
-pub const MENU_HILITE: [u8; 3] = [0xC6, 0xC6, 0xC6];
-pub const MENU_SHADOW: [u8; 3] = [0x42, 0x42, 0x42];
+/// Menu / dialog face — IRIX silver `#C0C0C0`. Measured from the Toolchest
+/// menu-open frame and the "Shut Down the System" dialog body of
+/// `tests/reference/video-Dr6ShfOED1o-*.png` (YouTube 360p, black floor
+/// ~35, so 216 ⇒ ~191 true ⇒ `#C0C0C0`). NOTE: this is the DIALOG/MENU
+/// face and is lighter than the inactive title-bar gray `#808080` — they
+/// are genuinely different surfaces, do not unify them.
+pub const MENU_FACE: [u8; 3] = [0xC0, 0xC0, 0xC0];
+pub const MENU_HILITE: [u8; 3] = [0xE8, 0xE8, 0xE8];
+pub const MENU_SHADOW: [u8; 3] = [0x70, 0x70, 0x70];
 /// Selected menu item: reverse video (original choice, see note above).
 pub const MENU_SELECT_BG: [u8; 3] = [0x00, 0x00, 0x00];
 pub const MENU_SELECT_FG: [u8; 3] = [0xFF, 0xFF, 0xFF];
@@ -466,14 +471,39 @@ pub struct MenuItem {
     pub enabled: bool,
     /// Draw a separator line above this item (group boundary).
     pub separator_before: bool,
+    /// Leading check mark (toggle items like Stick, measured from the
+    /// Toolchest's checked items).
+    pub checked: bool,
+    /// Trailing submenu arrow ▸ (measured from the Toolchest's Customize ▸).
+    pub submenu: bool,
 }
 
 impl MenuItem {
     pub fn item(label: &str) -> Self {
-        Self { label: label.to_string(), enabled: true, separator_before: false }
+        Self {
+            label: label.to_string(),
+            enabled: true,
+            separator_before: false,
+            checked: false,
+            submenu: false,
+        }
     }
     pub fn separator(label: &str) -> Self {
-        Self { label: label.to_string(), enabled: false, separator_before: true }
+        Self {
+            label: label.to_string(),
+            enabled: false,
+            separator_before: true,
+            checked: false,
+            submenu: false,
+        }
+    }
+    pub fn with_check(mut self) -> Self {
+        self.checked = true;
+        self
+    }
+    pub fn with_submenu(mut self) -> Self {
+        self.submenu = true;
+        self
     }
 }
 
@@ -556,16 +586,40 @@ pub fn draw_menu(items: &[MenuItem], width: u32, selected: Option<usize>, hovere
         if is_sel {
             fill(&mut px, inset + 2, row_y + 1, width - 2 * inset - 4, MENU_ITEM_H - 2, pc(MENU_SELECT_BG));
         }
-        let ink = if is_sel {
+        let ink_rgb = if is_sel {
             MENU_SELECT_FG
         } else if it.enabled {
             INK
         } else {
             MENU_DISABLED
         };
+        let ink = pc(ink_rgb);
         let th = text_box_height(MENU_PX);
         let ty = row_y + (MENU_ITEM_H - th) / 2;
-        draw_text(&mut px, inset + MENU_PAD, ty, &it.label, MENU_PX, pc(ink));
+        draw_text(&mut px, inset + MENU_PAD, ty, &it.label, MENU_PX, ink);
+        // Leading check mark: two strokes (measured: Toolchest checked
+        // items show a ✓ in the left gutter).
+        if it.checked {
+            let cx = inset + 3;
+            let cy = row_y + MENU_ITEM_H / 2;
+            for i in 0..3u32 {
+                fill(&mut px, cx + i, cy + i, 1, 1, pc(ink_rgb));
+            }
+            for i in 0..5u32 {
+                fill(&mut px, cx + 2 + i, cy + 2 + (3 - i.min(3)), 1, 1, pc(ink_rgb));
+            }
+        }
+        // Trailing submenu arrow ▸.
+        if it.submenu {
+            let ax = width - inset - 8;
+            let ay = row_y + MENU_ITEM_H / 2 - 3;
+            for r in 0..7u32 {
+                let w = 4i32 - (r as i32 - 3).abs();
+                if w > 0 {
+                    fill(&mut px, ax, ay + r, w as u32, 1, pc(ink_rgb));
+                }
+            }
+        }
     }
 
     pixmap

@@ -317,3 +317,31 @@ fn menu_selected_is_reverse_video_and_hit_tests_agree() {
     assert_eq!(hit_test_menu(9, w / 2, 0, w), None, "outline is not an item");
     assert_eq!(hit_test_menu(9, 0, row_y, w), None, "left outline is not an item");
 }
+
+#[test]
+fn menu_check_and_submenu_glyphs() {
+    let items = vec![
+        MenuItem::item("Stick").with_check(),
+        MenuItem::item("Extras").with_submenu(),
+        MenuItem::item("Plain"),
+    ];
+    let widest = items.iter().map(|i| measure_text(&i.label, MENU_PX)).fold(0f32, f32::max);
+    let (w, _h) = menu_size(&items, widest);
+    let pm = draw_menu(&items, w, None, None);
+    let ink_in = |x0: u32, x1: u32, row: usize| -> bool {
+        let row_y = OUTLINE_PX + MENU_PAD_V + (row as u32) * MENU_ITEM_H;
+        (x0..x1).any(|x| {
+            ((row_y + 2)..(row_y + MENU_ITEM_H - 2)).any(|y| {
+                let (r, g, b, a) = px(&pm, x, y);
+                a > 128 && r < 80 && g < 80 && b < 80
+            })
+        })
+    };
+    // Check mark occupies the left gutter of row 0 (before the text pad).
+    assert!(ink_in(OUTLINE_PX + 1, OUTLINE_PX + 8, 0), "check mark in gutter");
+    // Submenu arrow occupies the right edge of row 1.
+    assert!(ink_in(w - OUTLINE_PX - 10, w - OUTLINE_PX - 1, 1), "submenu arrow at right");
+    // Plain item: neither gutter has ink.
+    assert!(!ink_in(OUTLINE_PX + 1, OUTLINE_PX + 8, 2), "plain has no check");
+    assert!(!ink_in(w - OUTLINE_PX - 10, w - OUTLINE_PX - 1, 2), "plain has no arrow");
+}
