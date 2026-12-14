@@ -362,10 +362,16 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 .decoration_state()
                 .minimized_loc
                 .unwrap_or_else(|| Point::from((100, 100)));
-            {
+            let target_desk = {
                 let mut state = window.decoration_state();
                 state.minimized = false;
                 state.minimized_loc = None;
+                state.desk
+            };
+            // 4DWM panel-restore jumps to the window's desk (the panel
+            // switcher follows the icon's desk).
+            if !window.decoration_state().stuck && target_desk != self.current_desk {
+                self.current_desk = target_desk;
             }
             self.space.map_element(window.clone(), loc, true);
             if let Some(kb) = self.seat.get_keyboard() {

@@ -48,7 +48,9 @@ then the X11 backend is the way to see it run.
 | menu: ↑/↓, Enter, Esc | navigate / activate / dismiss |
 | grab: arrows / Shift+arrows | nudge 1 px / 10 px (coarse step ours) |
 | grab: Enter or click / Esc | confirm / restore grab-start geometry |
-| Super+Tab | cycle windows (MRU) |
+| Ctrl+Alt+←/→ | switch desk (4 desks; bindings ours — 4DWM used the panel switcher, Phase 5) |
+| Ctrl+Alt+Shift+←/→ | send focused window to another desk |
+| Super+Tab | cycle windows (MRU, current desk only) |
 | Super+Shift+Tab | restore most-recently-minimized (**stopgap** — Phase 5 Front Panel is the 4DWM way) |
 | Super+q | quit |
 

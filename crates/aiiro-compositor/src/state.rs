@@ -171,6 +171,12 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// Minimized (UNMAPPED) windows — the Space only holds mapped ones,
     /// so iconified windows are kept here until restored or destroyed.
     pub minimized_windows: Vec<crate::shell::WindowElement>,
+    /// 4DWM desks: one Space, per-window desk tag, visibility filter
+    /// (the multi-Space refactor was not worth it — desks in 4DWM are
+    /// window assignments, not viewports).
+    pub current_desk: u8,
+    /// 4DWM's default layout had four desks.
+    pub desk_count: u8,
     pub suppressed_keys: Vec<Keysym>,
     pub cursor_status: CursorImageStatus,
     pub seat_name: String,
@@ -234,6 +240,116 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             Some(crate::focus::KeyboardFocusTarget::Window(next.0.clone())),
             serial,
         );
+    }
+
+    // -- 4DWM desks -------------------------------------------------------
+
+    /// Is this window visible on the current desk? (Stuck windows are
+    /// visible everywhere; minimized windows are unmapped anyway.)
+    pub fn window_on_current_desk(&self, window: &crate::shell::WindowElement) -> bool {
+        let state = window.decoration_state();
+        !state.minimized && (state.stuck || state.desk == self.current_desk)
+    }
+
+    /// Desk-aware topmost hit-test: like `Space::element_under` but only
+    /// considering windows visible on the current desk. EVERY hit-test
+    /// and render path must go through this (or filter with
+    /// `window_on_current_desk`) or invisible windows stay clickable.
+    pub fn desk_element_under(
+        &self,
+        pos: smithay::utils::Point<f64, smithay::utils::Logical>,
+    ) -> Option<&crate::shell::WindowElement> {
+        let pos_i = pos.to_i32_round();
+        self.space
+            .elements()
+            .rev()
+            .filter(|w| self.window_on_current_desk(w))
+            .find(|w| {
+                self.space
+                    .element_bbox(w)
+                    .is_some_and(|bbox| bbox.contains(pos_i))
+            })
+    }
+
+    /// Switch to `desk` (wrapping), focus its topmost window, repaint.
+    pub fn switch_desk(&mut self, desk: u8) {
+        if self.desk_count == 0 {
+            return;
+        }
+        self.current_desk = desk % self.desk_count;
+        let top = self
+            .space
+            .elements()
+            .rev()
+            .find(|w| self.window_on_current_desk(w))
+            .cloned();
+        if let Some(top) = top {
+            if let Some(kb) = self.seat.get_keyboard() {
+                kb.set_focus(
+                    self,
+                    Some(crate::focus::KeyboardFocusTarget::Window(top.0.clone())),
+                    smithay::utils::SERIAL_COUNTER.next_serial(),
+                );
+            }
+        } else if let Some(kb) = self.seat.get_keyboard() {
+            kb.set_focus(self, None, smithay::utils::SERIAL_COUNTER.next_serial());
+        }
+        for output in self.space.outputs().cloned().collect::<Vec<_>>() {
+            self.backend_data.reset_buffers(&output);
+        }
+    }
+
+    pub fn switch_desk_relative(&mut self, delta: i32) {
+        let n = self.desk_count as i32;
+        if n == 0 {
+            return;
+        }
+        let next = (self.current_desk as i32 + delta).rem_euclid(n) as u8;
+        self.switch_desk(next);
+    }
+
+    /// Send the keyboard-focused window to another desk (and focus past
+    /// it if it just left).
+    pub fn move_focused_window_desk(&mut self, delta: i32) {
+        let n = self.desk_count as i32;
+        if n == 0 {
+            return;
+        }
+        let focused = self
+            .seat
+            .get_keyboard()
+            .and_then(|kb| kb.current_focus())
+            .and_then(|t| match t {
+                crate::focus::KeyboardFocusTarget::Window(w) => {
+                    self.space.elements().find(|e| e.0 == w).cloned()
+                }
+                _ => None,
+            });
+        let Some(window) = focused else { return };
+        let new_desk = {
+            let mut state = window.decoration_state();
+            state.desk = ((state.desk as i32 + delta).rem_euclid(n)) as u8;
+            state.desk
+        };
+        if new_desk != self.current_desk && !window.decoration_state().stuck {
+            // The window left; focus the next visible one.
+            if let Some(kb) = self.seat.get_keyboard() {
+                let next = self
+                    .space
+                    .elements()
+                    .rev()
+                    .find(|w| *w != &window && self.window_on_current_desk(w))
+                    .cloned();
+                kb.set_focus(
+                    self,
+                    next.map(|w| crate::focus::KeyboardFocusTarget::Window(w.0.clone())),
+                    smithay::utils::SERIAL_COUNTER.next_serial(),
+                );
+            }
+        }
+        for output in self.space.outputs().cloned().collect::<Vec<_>>() {
+            self.backend_data.reset_buffers(&output);
+        }
     }
 }
 
@@ -780,6 +896,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             interactive_grab: None,
             minimize_seq: 0,
             minimized_windows: Vec::new(),
+            current_desk: 0,
+            desk_count: 4,
             suppressed_keys: Vec::new(),
             cursor_status: CursorImageStatus::default_named(),
             seat_name,

@@ -167,6 +167,15 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
 5. `render_offscreen` paints the client's exact pixels at the window's
    location and the steel-blue `aiiro_theme::DESKTOP` outside —
    `offscreen_pixels::offscreen_render_shows_client_pixels`.
+5a. **Desks** are one `Space` + `WindowState::desk` + a visibility
+   filter — NOT multiple Spaces. **Every** hit-test/render path must
+   use `desk_element_under` / `window_on_current_desk`;
+   `Space::element_under` ignores desks and is a footgun for new code
+   (Super+drag was converted; grep for it before adding callers).
+   Desk bindings are Ctrl+Alt+(Shift+)Left/Right — ORIGINAL (4DWM's
+   switcher was a panel widget, Phase 5); shift branches precede plain
+   ones in the table (same keysym). Restore-from-minimized jumps to
+   the window's desk (4DWM panel-restore behavior).
 6. Click focuses + raises; `Super+Tab` cycles MRU and raises;
    `Super+Shift+Tab` restores the most-recently-minimized window
    (STOPGAP — the Phase-5 Front Panel is the 4DWM restore path; remove

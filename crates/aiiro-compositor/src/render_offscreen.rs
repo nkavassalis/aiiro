@@ -120,8 +120,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             };
 
             // Iconified windows are not rendered (4DWM: they live on the
-            // Front Panel, Phase 5).
-            if window.decoration_state().minimized {
+            // Front Panel, Phase 5). Off-desk windows neither render nor
+            // hit-test (see desk_element_under).
+            if window.decoration_state().minimized || !self.window_on_current_desk(window) {
                 continue;
             }
             let shaded = window.decoration_state().shaded;

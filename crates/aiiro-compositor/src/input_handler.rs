@@ -76,6 +76,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
             KeyAction::RestoreMinimized => self.restore_minimized(),
 
+            KeyAction::PrevDesk => self.switch_desk_relative(-1),
+            KeyAction::NextDesk => self.switch_desk_relative(1),
+            KeyAction::MoveWindowPrevDesk => self.move_focused_window_desk(-1),
+            KeyAction::MoveWindowNextDesk => self.move_focused_window_desk(1),
+
             KeyAction::Quit => {
                 info!("Quitting.");
                 self.running.store(false, Ordering::SeqCst);
@@ -307,7 +312,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if !logo {
             return false;
         }
-        let Some((window, _)) = self.space.element_under(self.pointer.current_location()) else {
+        let Some(window) = self.desk_element_under(self.pointer.current_location()) else {
             return false;
         };
         let Some(toplevel) = window.clone().0.toplevel().cloned() else {
@@ -333,7 +338,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if !logo {
             return false;
         }
-        let Some((window, _)) = self.space.element_under(self.pointer.current_location()) else {
+        let Some(window) = self.desk_element_under(self.pointer.current_location()) else {
             return false;
         };
         let Some(toplevel) = window.clone().0.toplevel().cloned() else {
@@ -476,12 +481,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             })
         {
             under = Some(focus)
-        } else if let Some(focus) = self.space.element_under(pos).and_then(|(window, loc)| {
-            window
-                .surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL)
-                .map(|(surface, surf_loc)| (surface, surf_loc + loc))
-        }) {
-            under = Some(focus);
+        } else if let Some(window) = self.desk_element_under(pos) {
+            // Desk-aware: windows on other desks are neither hit nor
+            // focusable (4DWM desks are hard boundaries, not previews).
+            let window = window.clone();
+            let loc = self.space.element_location(&window).unwrap_or((0, 0).into());
+            if let Some(focus) =
+                window.surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL)
+            {
+                under = Some((focus.0, focus.1 + loc));
+            }
         } else if let Some(focus) = layers
             .layer_under(WlrLayer::Bottom, pos - output_geo.loc.to_f64())
             .or_else(|| layers.layer_under(WlrLayer::Background, pos - output_geo.loc.to_f64()))
@@ -1410,6 +1419,13 @@ enum KeyAction {
     /// Restore the most recently minimized window (stopgap until the
     /// Phase-5 Front Panel).
     RestoreMinimized,
+    /// Desk switching (Ctrl+Alt+arrows — ORIGINAL binding; 4DWM switched
+    /// desks via the Front Panel switcher, which is Phase 5).
+    PrevDesk,
+    NextDesk,
+    /// Send the focused window to another desk (Ctrl+Alt+Shift+arrows).
+    MoveWindowPrevDesk,
+    MoveWindowNextDesk,
     /// Trigger a vt-switch
     VtSwitch(i32),
     /// run a command
@@ -1445,6 +1461,16 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Optio
     } else if modifiers.logo && keysym == Keysym::Tab {
         // Super+Tab = cycle views (4DWM next window)
         Some(KeyAction::ChangeView)
+    } else if modifiers.ctrl && modifiers.alt && modifiers.shift && keysym == Keysym::Left {
+        // Shift branches FIRST: the plain Ctrl+Alt branch would also
+        // match with shift held (same keysym).
+        Some(KeyAction::MoveWindowPrevDesk)
+    } else if modifiers.ctrl && modifiers.alt && modifiers.shift && keysym == Keysym::Right {
+        Some(KeyAction::MoveWindowNextDesk)
+    } else if modifiers.ctrl && modifiers.alt && keysym == Keysym::Left {
+        Some(KeyAction::PrevDesk)
+    } else if modifiers.ctrl && modifiers.alt && keysym == Keysym::Right {
+        Some(KeyAction::NextDesk)
     } else if modifiers.alt && !modifiers.logo && !modifiers.ctrl && keysym == Keysym::space {
         // Alt+space = frame menu on the focused window (Motif system-menu
         // idiom). ORIGINAL convenience — no 4DWM reference shows a
@@ -1530,6 +1556,33 @@ mod keybinding_tests {
         assert!(!matches!(
             process_keyboard_shortcut(mods(true, false, false, false), keysyms::KEY_space.into()),
             Some(KeyAction::FrameMenu)
+        ));
+    }
+
+    #[test]
+    fn desk_bindings_and_shift_precedence() {
+        // Ctrl+Alt+Shift+Right must MOVE THE WINDOW, not switch desks —
+        // the plain branch would also match with shift held.
+        assert!(matches!(
+            process_keyboard_shortcut(
+                mods(false, true, true, true),
+                keysyms::KEY_Right.into()
+            ),
+            Some(KeyAction::MoveWindowNextDesk)
+        ));
+        assert!(matches!(
+            process_keyboard_shortcut(
+                mods(false, false, true, true),
+                keysyms::KEY_Right.into()
+            ),
+            Some(KeyAction::NextDesk)
+        ));
+        assert!(matches!(
+            process_keyboard_shortcut(
+                mods(false, false, true, true),
+                keysyms::KEY_Left.into()
+            ),
+            Some(KeyAction::PrevDesk)
         ));
     }
 
