@@ -4,6 +4,38 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### Frame menu operations — Phase 3 begins (2026-12-14, `feat/frame-menu`)
+
+- Right-click the SSD frame opens the 4DWM frame menu at the pointer
+  (Move, Size, Minimize, Maximize, Shade, Stick, Above, Below, Close +
+  Extras separator). Compositor-owned modal overlay: while open, every
+  key and pointer event goes to the menu, never the client (4DWM menus
+  swallowed all input).
+- Actions wired: Close (xdg close), Minimize (unmap + flag; Front Panel
+  restores it in Phase 5), Maximize/Unmaximize toggle, Shade (roll-up:
+  chrome only, client hidden), Stick (state until Phase 4), Above/Below
+  (`Window::override_z_index` + remove/re-insert — Space only sorts on
+  insert). Move/Size interactive grabs are the next commit on this
+  branch.
+- Pointer: motion selects, release activates (inside) or dismisses
+  (outside). Keyboard: Up/Down (skipping separators), Return, Escape.
+  Menu clamped into the output; Stick's ✓ reflects window state.
+- New nested tier `tests/frame_menu.rs` (7 tests): open+render pixels,
+  client-area right-click does NOT open, keyboard nav + Minimize,
+  Close exits the client, Escape/outside-release dismiss without acting,
+  pointer select+release, Above/Below stacking.
+- **Scar (do-not-touch grade)**: calling `data.pointer.current_location()`
+  from inside a `PointerTarget` handler self-deadlocks — smithay's
+  `PointerHandle::button` holds the pointer's inner mutex across
+  dispatch and `current_location` takes the same lock. It hangs SILENTLY
+  (no panic). Use the SSD's tracked `header_bar.pointer_loc` instead.
+  Also: `RefCell` double-borrow of `decoration_state()` across a
+  re-entrant call inside pointer dispatch surfaced as a hang, not a
+  panic — scope your borrows.
+- Test harness: `XDG_RUNTIME_DIR` is process-global while calloop reads
+  it at socket-bind — `Harness::boot` now serializes under a boot lock
+  and gives every test thread its own runtime dir.
+
 ### Text is 1-bit by default — era-correct (2026-12-14, `feat/dynamic-chrome`)
 
 - Measured the lossless reference: IRIX title text has **exactly 4 color

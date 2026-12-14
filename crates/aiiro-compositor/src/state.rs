@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     collections::HashMap,
     os::unix::io::OwnedFd,
     sync::{atomic::AtomicBool, Arc},
@@ -161,6 +162,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub dnd_icon: Option<DndIcon>,
 
     // input-related fields
+    /// The open frame menu (compositor-owned, modal while set).
+    pub frame_menu: RefCell<Option<crate::shell::FrameMenuState>>,
     pub suppressed_keys: Vec<Keysym>,
     pub cursor_status: CursorImageStatus,
     pub seat_name: String,
@@ -766,6 +769,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             fifo_manager_state,
             commit_timing_manager_state,
             dnd_icon: None,
+            frame_menu: RefCell::new(None),
             suppressed_keys: Vec::new(),
             cursor_status: CursorImageStatus::default_named(),
             seat_name,

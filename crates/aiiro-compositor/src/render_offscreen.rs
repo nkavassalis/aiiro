@@ -119,13 +119,22 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 continue;
             };
 
+            // Iconified windows are not rendered (4DWM: they live on the
+            // Front Panel, Phase 5).
+            if window.decoration_state().minimized {
+                continue;
+            }
+            let shaded = window.decoration_state().shaded;
+
             if window.decoration_state().is_ssd {
                 // Full 4DWM frame around the content hole, painted by
                 // aiiro-theme (the single source of truth for chrome
                 // pixels; hit areas derive from the same geometry).
                 let content = window.0.geometry();
+                // Shade (roll-up): chrome only — the client area collapses.
+                let content_h = if shaded { 1 } else { content.size.h.max(1) };
                 let (fw, fh) =
-                    aiiro_theme::frame_size(content.size.w.max(1) as u32, content.size.h.max(1) as u32);
+                    aiiro_theme::frame_size(content.size.w.max(1) as u32, content_h as u32);
                 let hb = &window.decoration_state().header_bar;
                 // anvil's SSD tracks two hovers; the right-hand one maps
                 // to our Realize button (the frame's only right button).
@@ -155,6 +164,10 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 );
             }
 
+            // Shaded windows show no client contents.
+            if shaded {
+                continue;
+            }
             let Some(pix) = surface_pixmap(window) else {
                 continue;
             };
@@ -162,6 +175,23 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 loc.x,
                 loc.y,
                 pix.as_ref(),
+                &PixmapPaint {
+                    quality: FilterQuality::Nearest,
+                    ..PixmapPaint::default()
+                },
+                Transform::identity(),
+                None,
+            );
+        }
+
+        // The frame menu paints above everything (compositor-owned
+        // overlay; aiiro-theme is the single source of its pixels).
+        if let Some(menu) = self.frame_menu.borrow().as_ref() {
+            let pm = aiiro_theme::draw_menu(&menu.items, menu.width, Some(menu.selected), None);
+            pixmap.draw_pixmap(
+                menu.pos.x as i32,
+                menu.pos.y as i32,
+                pm.as_ref(),
                 &PixmapPaint {
                     quality: FilterQuality::Nearest,
                     ..PixmapPaint::default()

@@ -41,9 +41,34 @@ pub struct Harness {
 
 impl Harness {
     pub fn boot() -> Self {
+        // XDG_RUNTIME_DIR is process-global but calloop reads it when the
+        // listening socket is created — parallel test threads must not
+        // swap it under each other (observed: PermissionDenied / lost
+        // sockets when one thread's dir replaced another's mid-bind).
+        static BOOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _boot_guard = BOOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
         // Private runtime dir for the socket (calloop's ListeningSocketSource
         // requires XDG_RUNTIME_DIR; the test env has none).
-        let runtime_dir = std::env::temp_dir().join(format!("aiiro-test-{}", std::process::id()));
+        // Unique per TEST THREAD (the harness runs tests as threads of one
+        // process — a pid-only name raced: one test's remove_dir_all deleted
+        // another's live socket dir -> ListeningSocketSource PermissionDenied).
+        let unique = std::thread::current()
+            .name()
+            .unwrap_or("main")
+            .rsplit("::")
+            .next()
+            .unwrap_or("t")
+            .to_string();
+        let runtime_dir = std::env::temp_dir().join(format!(
+            "aiiro-test-{}-{}-{}",
+            std::process::id(),
+            unique,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         std::fs::remove_dir_all(&runtime_dir).ok();
         std::fs::create_dir_all(&runtime_dir).unwrap();
         std::fs::set_permissions(&runtime_dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
@@ -66,6 +91,7 @@ impl Harness {
     }
 
     /// Spawn a test client with the given title/size and lifetime.
+    #[allow(dead_code)] // each integration-test binary compiles its own copy of this module
     pub fn spawn_client(&self, title: &str, width: u32, height: u32, lifetime_secs: u64) -> Child {
         self.spawn_client_opts(title, width, height, lifetime_secs, false)
     }
@@ -149,6 +175,7 @@ impl Harness {
         }
     }
 
+    #[allow(dead_code)] // each integration-test binary compiles its own copy of this module
     pub fn cleanup(&self) {
         std::fs::remove_dir_all(&self.runtime_dir).ok();
     }

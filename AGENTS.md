@@ -39,6 +39,9 @@ crates/aiiro-theme/          4DWM theme: tokens + SSD frame painter — pure fun
   tests/pixels.rs            exact-color asserts vs the IRIX reference: outline,
                              tan/gray bars, two buttons, baseline-correct italic,
                              frame menu, determinism
+  shell/menu.rs              frame menu state machine: modal input routing,
+                             actions; Move/Size intentionally stubs until
+                             the interactive-grab commit
   src/lib.rs (menu section)  frame menu painter — face #C0C0C0 MEASURED from
                              tests/reference/video-Dr6ShfOED1o-*.png; reverse-
                              video selection is era-standard Motif idiom, NOT
@@ -247,6 +250,13 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
 - No CI workflow exists yet; the gate is manual per push (ship-gate).
 - Client-side decorations path (clients ignoring SSD negotiation) untested
   — needs a GTK/Qt client on hardware.
+- Frame-menu keyboard modal routing (the intercept inside
+  `keyboard.input`'s closure) is exercised only through `menu_key`
+  directly in tests — real key injection through the seat (needs a real
+  keyboard device / `KeyboardHandle::input` with a keymap) is untested
+  on this box. Same known gap as all other keyboard paths.
+- Move/Size frame-menu items are deliberate stubs (debug log) until the
+  interactive-grab commit lands on this branch.
 
 ## Do-not-touch list
 
@@ -263,6 +273,27 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
   headless run — without an output, focus/raise silently never fire.
 - `docs/spike-0.md` — append, don't rewrite; it's the dated record.
 - `docs/phase-1.md` — same: append.
+- `docs/phase-2.md` — same: append.
+
+### Pointer-dispatch scars (read before touching any input code)
+
+
+- **Never call `data.pointer.*` (e.g. `current_location()`) from inside a
+  `PointerTarget`/`PointerHandle` handler.** smithay's `PointerHandle::button`
+  holds the pointer's inner mutex across dispatch; re-locking it from the
+  target handler deadlocks SILENTLY (no panic, no backtrace — the nested
+  tier just hangs). Get positions from the SSD's `header_bar.pointer_loc`
+  (tracked by enter/motion) or pass them in from the event.
+- **Do not hold a `decoration_state()` RefMut across a call that re-enters
+  the compositor** (`open_frame_menu`, `header_bar.clicked`, …). A
+  `RefCell` double-borrow inside pointer dispatch also manifested as a
+  hang, not a panic. Scope the borrow, then call.
+- `Space` only sorts by `z_index` **on insert**. After
+  `override_z_index`, force a re-sort with `raise_element(w, false)`
+  (remove + insert), or the stacking order silently stays stale.
+- `tests/common/mod.rs::boot()` must stay under the boot lock:
+  `XDG_RUNTIME_DIR` is process-global but read per-socket-bind; parallel
+  threads swapping it causes `PermissionDenied` or lost sockets.
 
 ## Guardrails in effect
 

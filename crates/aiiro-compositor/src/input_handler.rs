@@ -140,6 +140,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let keycode = evt.key_code();
         let state = evt.state();
         debug!(?keycode, ?state, "key");
+
         let serial = SCOUNTER.next_serial();
         let time = Event::time_msec(&evt);
         let mut suppressed_keys = self.suppressed_keys.clone();
@@ -178,8 +179,17 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             .unwrap_or(false);
 
         let action = keyboard
-            .input(self, keycode, state, serial, time, |_, modifiers, handle| {
+            .input(self, keycode, state, serial, time, |data, modifiers, handle| {
                 let keysym = handle.modified_sym();
+
+                // The frame menu is modal: while it is open every key
+                // goes to it, never to the client (4DWM menus swallowed
+                // all input). Intercepted here because the modified
+                // keysym is only available on the inner handle.
+                if data.frame_menu_open() {
+                    data.menu_key(keysym, state == KeyState::Pressed);
+                    return FilterResult::Intercept(KeyAction::None);
+                }
 
                 debug!(
                     ?state,
@@ -228,6 +238,17 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let button = evt.button_code();
 
         let state = wl_pointer::ButtonState::from(evt.state());
+
+        // Frame menu open: it owns the pointer. Release selects (inside)
+        // or dismisses (outside); presses are swallowed.
+        if self.frame_menu_open() {
+            if state == wl_pointer::ButtonState::Released {
+                self.menu_button_release(self.pointer.current_location());
+            }
+            let pointer = self.pointer.clone();
+            pointer.frame(self);
+            return;
+        }
 
         if wl_pointer::ButtonState::Pressed == state {
             self.update_keyboard_focus(self.pointer.current_location(), serial);
@@ -854,6 +875,12 @@ impl AnvilState<UdevData> {
     fn on_pointer_move<B: InputBackend>(&mut self, _dh: &DisplayHandle, evt: B::PointerMotionEvent) {
         let mut pointer_location = self.pointer.current_location();
         let serial = SCOUNTER.next_serial();
+
+        // Frame menu open: motion only moves the menu selection.
+        if self.menu_pointer_motion(pointer_location) {
+            self.pointer.frame(self);
+            return;
+        }
 
         let pointer = self.pointer.clone();
         let under = self.surface_under(pointer_location);
