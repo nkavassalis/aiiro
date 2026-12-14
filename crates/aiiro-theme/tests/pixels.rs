@@ -358,3 +358,43 @@ fn menu_check_and_submenu_glyphs() {
     assert!(!ink_in(OUTLINE_PX + 1, OUTLINE_PX + 8, 2), "plain has no check");
     assert!(!ink_in(w - OUTLINE_PX - 10, w - OUTLINE_PX - 1, 2), "plain has no arrow");
 }
+
+#[test]
+fn bit_text_is_1bpp_and_aa_text_is_not() {
+    // The lossless IRIX reference has exactly 4 color levels in title
+    // text (ink on face, zero grays) — our default must match: on a
+    // solid face, bit text produces ONLY {ink, face}. AA text must
+    // produce intermediate levels (that's what it's for).
+    use aiiro_theme::Smoothing;
+    let ink = tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 0, 255).unwrap();
+
+    let render = |sm: Smoothing| -> tiny_skia::Pixmap {
+        let mut pm = tiny_skia::Pixmap::new(120, 20).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(
+            ACTIVE_FACE[0], ACTIVE_FACE[1], ACTIVE_FACE[2], 255,
+        ));
+        {
+            let mut m = pm.as_mut();
+            draw_text_smoothed(&mut m, 2, 2, "Agp 14", TITLE_PX, ink, sm);
+        }
+        pm
+    };
+    let distinct = |pm: &tiny_skia::Pixmap| -> Vec<(u8, u8, u8)> {
+        let mut v: Vec<_> = pm
+            .pixels()
+            .iter()
+            .map(|p| (p.red(), p.green(), p.blue()))
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect();
+        v.sort();
+        v
+    };
+    let bit = distinct(&render(Smoothing::Bit));
+    assert_eq!(
+        bit.len(), 2,
+        "bit text must be exactly ink/face, got {bit:?}"
+    );
+    let aa = distinct(&render(Smoothing::Antialiased));
+    assert!(aa.len() > 4, "aa text must have intermediate levels, got {}", aa.len());
+}

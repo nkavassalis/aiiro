@@ -235,8 +235,19 @@ fn title_font() -> &'static fontdue::Font {
     })
 }
 
-/// Rasterize `text` and paint it with its top-left at `(x, y)` in `ink`.
-/// Returns the painted (width, height), or `None` if nothing was drawn.
+/// Text smoothing mode. **`Bit` is the era default**: the lossless IRIX
+/// reference has exactly 4 color levels in the title text (pure ink on
+/// face, zero intermediate grays) — X11 core drew 1bpp bitmap glyphs.
+/// `Antialiased` exists for future HiDPI presentation, not for fidelity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Smoothing {
+    Bit,
+    Antialiased,
+}
+
+/// Rasterize `text` and paint it with its top-left at `(x, y)` in `ink`,
+/// with the era-default [`Smoothing::Bit`]. Returns the painted
+/// (width, height), or `None` if nothing was drawn.
 pub fn draw_text(
     px: &mut PixmapMut<'_>,
     x: u32,
@@ -244,6 +255,19 @@ pub fn draw_text(
     text: &str,
     px_size: f32,
     ink: PremultipliedColorU8,
+) -> Option<(u32, u32)> {
+    draw_text_smoothed(px, x, y, text, px_size, ink, Smoothing::Bit)
+}
+
+/// [`draw_text`] with explicit smoothing.
+pub fn draw_text_smoothed(
+    px: &mut PixmapMut<'_>,
+    x: u32,
+    y: u32,
+    text: &str,
+    px_size: f32,
+    ink: PremultipliedColorU8,
+    smoothing: Smoothing,
 ) -> Option<(u32, u32)> {
     let font = title_font();
     // `y` is the TOP of the text box. Glyphs are placed on the font's
@@ -287,17 +311,28 @@ pub fn draw_text(
                 }
                 let idx = (iy * px.width() + ix) as usize;
                 let dst = &mut px.pixels_mut()[idx];
-                let a = coverage as u16;
-                let blend = |d: u8, s: u8| -> u8 {
-                    ((s as u16 * a + d as u16 * (255 - a)) / 255) as u8
-                };
-                *dst = PremultipliedColorU8::from_rgba(
-                    blend(dst.red(), ink.red()),
-                    blend(dst.green(), ink.green()),
-                    blend(dst.blue(), ink.blue()),
-                    255,
-                )
-                .expect("opaque blend is valid");
+                match smoothing {
+                    // 1bpp: threshold, no intermediate levels — matches
+                    // the reference's exactly-two-levels-per-glyph look.
+                    Smoothing::Bit => {
+                        if coverage >= 128 {
+                            *dst = ink;
+                        }
+                    }
+                    Smoothing::Antialiased => {
+                        let a = coverage as u16;
+                        let blend = |d: u8, s: u8| -> u8 {
+                            ((s as u16 * a + d as u16 * (255 - a)) / 255) as u8
+                        };
+                        *dst = PremultipliedColorU8::from_rgba(
+                            blend(dst.red(), ink.red()),
+                            blend(dst.green(), ink.green()),
+                            blend(dst.blue(), ink.blue()),
+                            255,
+                        )
+                        .expect("opaque blend is valid");
+                    }
+                }
             }
         }
         max_h = max_h.max(metrics.height as u32);

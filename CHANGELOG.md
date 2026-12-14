@@ -4,6 +4,19 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### Text is 1-bit by default — era-correct (2026-12-14, `feat/dynamic-chrome`)
+
+- Measured the lossless reference: IRIX title text has **exactly 4 color
+  levels** (pure ink on face, zero intermediate grays) — X11 core drew
+  1bpp bitmap glyphs. Our antialiased text was the anachronism, not the
+  aliased check mark.
+- `Smoothing::{Bit, Antialiased}` + `draw_text_smoothed`; `draw_text`
+  defaults to **Bit** (threshold at coverage ≥128). `Antialiased` is for
+  future HiDPI presentation, not fidelity. Test pins Bit = exactly 2
+  levels on a solid face, AA > 4 levels.
+- PLAN §7.6 "bitmap title font toggle (post-v1)" is now this default —
+  the toggle exists; the hand-tuned bitmap font stays post-v1 polish.
+
 ### Frame menu painter — original design (2026-12-14, `feat/dynamic-chrome`)
 
 - `aiiro-theme` gained the frame menu: `MenuItem`/`frame_menu_items()`
