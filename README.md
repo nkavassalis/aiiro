@@ -38,6 +38,7 @@ then the X11 backend is the way to see it run.
 
 ## Controls (current)
 
+| Left-click panel | Toolchest item → menu; desk button → switch desk; iconified icon → restore |
 | Input | Action |
 |---|---|
 | Click | focus + raise |

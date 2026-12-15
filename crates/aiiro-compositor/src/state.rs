@@ -177,6 +177,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub current_desk: u8,
     /// 4DWM's default layout had four desks.
     pub desk_count: u8,
+    /// The Front Panel (left strip: Toolchest, desk switcher, iconified
+    /// windows). Always on, always on top — like 4DWM.
+    pub panel_enabled: bool,
     pub suppressed_keys: Vec<Keysym>,
     pub cursor_status: CursorImageStatus,
     pub seat_name: String,
@@ -898,6 +901,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             minimized_windows: Vec::new(),
             current_desk: 0,
             desk_count: 4,
+            panel_enabled: true,
             suppressed_keys: Vec::new(),
             cursor_status: CursorImageStatus::default_named(),
             seat_name,

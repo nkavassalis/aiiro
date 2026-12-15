@@ -269,6 +269,19 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return;
         }
 
+        // Front Panel strip: Toolchest / desk / icon clicks. It sits
+        // above windows, so its strip owns its events (after the modal
+        // menu, which owns everything while open).
+        if self.panel_enabled && self.pointer.current_location().x < aiiro_theme::PANEL_W as f64 {
+            if state == wl_pointer::ButtonState::Pressed {
+                let loc = self.pointer.current_location();
+                self.panel_button_press(loc);
+            }
+            let pointer = self.pointer.clone();
+            pointer.frame(self);
+            return;
+        }
+
         if wl_pointer::ButtonState::Pressed == state {
             self.update_keyboard_focus(self.pointer.current_location(), serial);
         };

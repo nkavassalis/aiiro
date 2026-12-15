@@ -660,3 +660,183 @@ pub fn draw_menu(items: &[MenuItem], width: u32, selected: Option<usize>, hovere
 
     pixmap
 }
+
+// ---------------------------------------------------------------------------
+// Front Panel + Toolchest
+//
+// The TOOLCHEST is MEASURED from tests/reference/Irixnetscape.png (top-left
+// window: gray #808080 face, black outlines, italic labels, header row
+// "Toolchest") and the Toolchest menu-open video frame. The canonical item
+// set is the era's (SOFTIMAGE Products in the reference is that user's
+// install, not canonical).
+//
+// The PANEL BODY (desk switcher + iconified windows) is ORIGINAL DESIGN in
+// the measured language: no reference capture shows the full-height Front
+// Panel (both our captures have it closed/moved). Do not present it as
+// fidelity; re-measure if a panel-open capture arrives.
+// ---------------------------------------------------------------------------
+
+/// Panel width — from the measured Toolchest (~114 px + borders).
+pub const PANEL_W: u32 = 118;
+/// Toolchest header + item row heights (measured ~20 px rows).
+pub const PANEL_ROW_H: u32 = 20;
+/// Panel body face (menu/dialog silver — original choice, see note).
+pub const PANEL_FACE: [u8; 3] = MENU_FACE;
+/// Toolchest face (MEASURED from the reference: #808080).
+pub const TOOLCHEST_FACE: [u8; 3] = INACTIVE_FACE;
+pub const TOOLCHEST_HILITE: [u8; 3] = INACTIVE_HILITE;
+pub const TOOLCHEST_SHADOW: [u8; 3] = INACTIVE_SHADOW;
+/// Section header text (Desks / Iconified) — original labels.
+pub const PANEL_PX: f32 = 13.0;
+
+/// The canonical 4DWM Toolchest items (labels are the era's; the
+/// user-specific extras like "SOFTIMAGE Products" are not canonical).
+pub fn toolchest_items() -> Vec<&'static str> {
+    vec!["Desktop", "Selected", "Internet", "Find", "System", "Help"]
+}
+
+/// A hoverable/clickable region of the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelHit {
+    Toolchest(usize),
+    Desk(u8),
+    Icon(usize),
+}
+
+/// Panel layout geometry, shared by painting and hit-testing so they
+/// cannot disagree (same discipline as button_rect / menu rows).
+pub struct PanelLayout {
+    pub toolchest_y: u32,
+    pub toolchest_h: u32,
+    pub desks_y: u32,
+    pub desks_h: u32,
+    pub icons_y: u32,
+    pub icons_h: u32,
+}
+
+impl PanelLayout {
+    pub fn new(desk_count: u8, n_icons: usize) -> Self {
+        let toolchest_h = PANEL_ROW_H * (toolchest_items().len() as u32 + 1); // + header
+        let desks_h = PANEL_ROW_H + PANEL_ROW_H * 2 * desk_count as u32 + 4; // label + button+gap each
+        let icons_h = PANEL_ROW_H + (PANEL_ROW_H + 8) * n_icons as u32 + 4;
+        Self {
+            toolchest_y: 4,
+            toolchest_h,
+            desks_y: 4 + toolchest_h + 8,
+            desks_h,
+            icons_y: 4 + toolchest_h + 8 + desks_h + 8,
+            icons_h,
+        }
+    }
+}
+
+/// Paint the Front Panel at the left edge, `height` tall (full output).
+pub fn draw_panel(height: u32, current_desk: u8, desk_count: u8, iconified: &[String]) -> Pixmap {
+    let mut pixmap = Pixmap::new(PANEL_W, height).expect("valid size");
+    let mut px = pixmap.as_mut();
+    let layout = PanelLayout::new(desk_count, iconified.len());
+
+    // Panel body: silver with a black right border + raised bevel.
+    fill(&mut px, 0, 0, PANEL_W, height, pc(PANEL_FACE));
+    fill(&mut px, PANEL_W - OUTLINE_PX, 0, OUTLINE_PX, height, pc(OUTLINE));
+    draw_bevel(&mut px, (0, 0, PANEL_W - OUTLINE_PX, height), 1, false, Palette {
+        face: PANEL_FACE,
+        hilite: MENU_HILITE,
+        shadow: MENU_SHADOW,
+    });
+
+    // --- Toolchest (measured) ------------------------------------------
+    let pal = Palette { face: TOOLCHEST_FACE, hilite: TOOLCHEST_HILITE, shadow: TOOLCHEST_SHADOW };
+    let ty = layout.toolchest_y;
+    fill(&mut px, 4, ty, PANEL_W - 8, layout.toolchest_h, pc(TOOLCHEST_FACE));
+    draw_bevel(&mut px, (4, ty, PANEL_W - 8, layout.toolchest_h), 1, false, pal);
+    let black = pc(OUTLINE);
+    fill(&mut px, 4, ty, PANEL_W - 8, OUTLINE_PX, black);
+    fill(&mut px, 4, ty + layout.toolchest_h - OUTLINE_PX, PANEL_W - 8, OUTLINE_PX, black);
+    fill(&mut px, 4, ty, OUTLINE_PX, layout.toolchest_h, black);
+    fill(&mut px, 4 + PANEL_W - 9, ty, OUTLINE_PX, layout.toolchest_h, black);
+    // Header row.
+    let th = text_box_height(PANEL_PX);
+    draw_text(&mut px, 4 + 8, ty + OUTLINE_PX + (PANEL_ROW_H - th) / 2, "Toolchest", PANEL_PX, pc(INK));
+    fill(&mut px, 5, ty + PANEL_ROW_H, PANEL_W - 10, OUTLINE_PX, black);
+    for (i, item) in toolchest_items().iter().enumerate() {
+        let row_y = ty + OUTLINE_PX + (i as u32 + 1) * PANEL_ROW_H;
+        draw_text(&mut px, 4 + 8, row_y + (PANEL_ROW_H - th) / 2, item, PANEL_PX, pc(INK));
+        fill(&mut px, 5, row_y + PANEL_ROW_H - OUTLINE_PX, PANEL_W - 10, OUTLINE_PX, black);
+    }
+
+    // --- Desk switcher (original, see note) ----------------------------
+    draw_text(&mut px, 4 + 8, layout.desks_y + 1, "Desks", PANEL_PX, pc(INK));
+    for d in 0..desk_count {
+        let by = layout.desks_y + PANEL_ROW_H + (d as u32) * (PANEL_ROW_H + 4);
+        let selected = d == current_desk;
+        let face = if selected { MENU_SELECT_BG } else { PANEL_FACE };
+        fill(&mut px, 8, by, PANEL_W - 16, PANEL_ROW_H, pc(face));
+        draw_bevel(&mut px, (8, by, PANEL_W - 16, PANEL_ROW_H), 1, !selected, Palette {
+            face: PANEL_FACE,
+            hilite: MENU_HILITE,
+            shadow: MENU_SHADOW,
+        });
+        let label = (d + 1).to_string();
+        let tw = measure_text(&label, PANEL_PX).ceil() as u32;
+        let ink = if selected { MENU_SELECT_FG } else { INK };
+        draw_text(&mut px, (PANEL_W - tw) / 2, by + (PANEL_ROW_H - th) / 2, &label, PANEL_PX, pc(ink));
+    }
+
+    // --- Iconified windows (original; the 4DWM panel showed icons) -----
+    if !iconified.is_empty() {
+        draw_text(&mut px, 4 + 8, layout.icons_y + 1, "Iconified", PANEL_PX, pc(INK));
+        for (i, title) in iconified.iter().enumerate() {
+            let by = layout.icons_y + PANEL_ROW_H + (i as u32) * (PANEL_ROW_H + 8);
+            fill(&mut px, 8, by, PANEL_W - 16, PANEL_ROW_H + 4, pc(PANEL_FACE));
+            draw_bevel(&mut px, (8, by, PANEL_W - 16, PANEL_ROW_H + 4), 1, true, Palette {
+                face: PANEL_FACE,
+                hilite: MENU_HILITE,
+                shadow: MENU_SHADOW,
+            });
+            let shown: String = title.chars().take(12).collect();
+            draw_text(&mut px, 8 + 6, by + (PANEL_ROW_H + 4 - th) / 2, &shown, PANEL_PX, pc(INK));
+        }
+    }
+
+    pixmap
+}
+
+/// Which panel region covers `(x, y)` — same geometry as [`draw_panel`].
+pub fn hit_test_panel(
+    x: u32,
+    y: u32,
+    desk_count: u8,
+    n_icons: usize,
+) -> Option<PanelHit> {
+    let layout = PanelLayout::new(desk_count, n_icons);
+    if x >= PANEL_W {
+        return None;
+    }
+    let items = toolchest_items().len();
+    if y >= layout.toolchest_y + PANEL_ROW_H && y < layout.toolchest_y + layout.toolchest_h {
+        let idx = (y - layout.toolchest_y - PANEL_ROW_H) / PANEL_ROW_H;
+        if (idx as usize) < items {
+            return Some(PanelHit::Toolchest(idx as usize));
+        }
+    }
+    if y >= layout.desks_y + PANEL_ROW_H {
+        let rel = y - (layout.desks_y + PANEL_ROW_H);
+        if rel < desk_count as u32 * (PANEL_ROW_H + 4) {
+            let d = rel / (PANEL_ROW_H + 4);
+            if d < desk_count as u32 {
+                return Some(PanelHit::Desk(d as u8));
+            }
+        }
+    }
+    if y >= layout.icons_y + PANEL_ROW_H && n_icons > 0 {
+        let rel = y - (layout.icons_y + PANEL_ROW_H);
+        if rel < n_icons as u32 * (PANEL_ROW_H + 8) {
+            let i = rel / (PANEL_ROW_H + 8);
+            if (i as usize) < n_icons {
+                return Some(PanelHit::Icon(i as usize));
+            }
+        }
+    }
+    None
+}

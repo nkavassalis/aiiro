@@ -76,7 +76,7 @@ impl HeaderBar {
         serial: Serial,
     ) {
         match self.pointer_loc.as_ref() {
-            Some(loc) if loc.x >= (self.width - BUTTON_WIDTH) as f64 => {
+            Some(loc) if loc.x >= (self.width.saturating_sub(BUTTON_WIDTH)) as f64 => {
                 match window.0.underlying_surface() {
                     WindowSurface::Wayland(w) => w.send_close(),
                     #[cfg(feature = "xwayland")]
@@ -85,7 +85,7 @@ impl HeaderBar {
                     }
                 };
             }
-            Some(loc) if loc.x >= (self.width - (BUTTON_WIDTH * 2)) as f64 => {
+            Some(loc) if loc.x >= (self.width.saturating_sub(BUTTON_WIDTH * 2)) as f64 => {
                 match window.0.underlying_surface() {
                     WindowSurface::Wayland(w) => state.maximize_request(w.clone()),
                     #[cfg(feature = "xwayland")]
@@ -127,8 +127,8 @@ impl HeaderBar {
         serial: Serial,
     ) {
         match self.pointer_loc.as_ref() {
-            Some(loc) if loc.x >= (self.width - BUTTON_WIDTH) as f64 => {}
-            Some(loc) if loc.x >= (self.width - (BUTTON_WIDTH * 2)) as f64 => {}
+            Some(loc) if loc.x >= (self.width.saturating_sub(BUTTON_WIDTH)) as f64 => {}
+            Some(loc) if loc.x >= (self.width.saturating_sub(BUTTON_WIDTH * 2)) as f64 => {}
             Some(_) => {
                 match window.0.underlying_surface() {
                     WindowSurface::Wayland(w) => {
@@ -159,7 +159,7 @@ impl HeaderBar {
         _serial: Serial,
     ) {
         match self.pointer_loc.as_ref() {
-            Some(loc) if loc.x >= (self.width - BUTTON_WIDTH) as f64 => {
+            Some(loc) if loc.x >= (self.width.saturating_sub(BUTTON_WIDTH)) as f64 => {
                 match window.0.underlying_surface() {
                     WindowSurface::Wayland(w) => w.send_close(),
                     #[cfg(feature = "xwayland")]
@@ -168,7 +168,7 @@ impl HeaderBar {
                     }
                 };
             }
-            Some(loc) if loc.x >= (self.width - (BUTTON_WIDTH * 2)) as f64 => {
+            Some(loc) if loc.x >= (self.width.saturating_sub(BUTTON_WIDTH * 2)) as f64 => {
                 match window.0.underlying_surface() {
                     WindowSurface::Wayland(w) => state.maximize_request(w.clone()),
                     #[cfg(feature = "xwayland")]
