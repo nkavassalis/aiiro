@@ -906,16 +906,16 @@ impl AnvilState<UdevData> {
                     self.seat.add_touch();
                 }
             }
-            InputEvent::DeviceRemoved { device } => {
-                if device.has_capability(DeviceCapability::TabletTool) {
-                    let tablet_seat = self.seat.tablet_seat();
+            InputEvent::DeviceRemoved { device }
+                if device.has_capability(DeviceCapability::TabletTool) =>
+            {
+                let tablet_seat = self.seat.tablet_seat();
 
-                    tablet_seat.remove_tablet(&TabletDescriptor::from(&device));
+                tablet_seat.remove_tablet(&TabletDescriptor::from(&device));
 
-                    // If there are no tablets in seat we can remove all tools
-                    if tablet_seat.count_tablets() == 0 {
-                        tablet_seat.clear_tools();
-                    }
+                // If there are no tablets in seat we can remove all tools
+                if tablet_seat.count_tablets() == 0 {
+                    tablet_seat.clear_tools();
                 }
             }
             _ => {
@@ -955,9 +955,10 @@ impl AnvilState<UdevData> {
             with_pointer_constraint(&surface, &pointer, |constraint| match constraint {
                 Some(constraint) if constraint.is_active() => {
                     // Constraint does not apply if not within region
-                    if !constraint.region().map_or(true, |x| {
-                        x.contains((pointer_location - *surface_loc).to_i32_round())
-                    }) {
+                    if !constraint
+                        .region()
+                        .is_some_and(|x| x.contains((pointer_location - *surface_loc).to_i32_round()))
+                    {
                         return;
                     }
                     match &*constraint {
@@ -1033,7 +1034,10 @@ impl AnvilState<UdevData> {
             with_pointer_constraint(&under, &pointer, |constraint| match constraint {
                 Some(constraint) if !constraint.is_active() => {
                     let point = (pointer_location - surface_location).to_i32_round();
-                    if constraint.region().map_or(true, |region| region.contains(point)) {
+                    if constraint
+                        .region()
+                        .is_some_and(|region| region.contains(point))
+                    {
                         constraint.activate();
                     }
                 }

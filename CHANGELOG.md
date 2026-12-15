@@ -4,6 +4,26 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### Phase-7 prep: the udev backend builds at all (2026-12-14, `feat/phase7-prep`)
+
+- **The `udev` feature had never compiled** — missing
+  `smithay/backend_session` + `backend_session_libseat`. Fixed; clippy
+  0 under `--no-default-features --features udev`.
+- Removed a dead `renderer_sync` cfg block (no such feature in smithay
+  0.7.0); fixed the clippy nits that only surface under `udev`.
+- **File logging**: `AIIRO_LOG_FILE=/path` tees to stderr + file
+  (append; disk failures never kill the compositor; no new dep).
+  Default level `info` when `RUST_LOG` unset.
+- `docs/playground.md`: try `--tty-udev` on a free VM — Hyper-V
+  (in-kernel `hyperv_drm` KMS, llvmpipe GL) or VirtualBox 7 with 3D
+  accel — real seat, real KMS, no paid software, no account-signup
+  requirements. Smoke checklist included. NVIDIA-specific risk stays
+  parked for a future Spark day.
+- `packaging/aiiro.session` + `docs/phase-7-prep.md` (Spark survey:
+  GB10, driver 580.173.02, **nvidia-drm not loaded / no connectors**,
+  headless server config; gating risks + bring-up runbook — each
+  system change needs Nick's explicit OK).
+
 ### GL-path re-anchor (2026-12-14, `feat/gl-reanchor`)
 
 The Phase-6 hit-model fix left the GL renderer (Phase-7 GPU box) on the
