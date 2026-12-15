@@ -4,6 +4,45 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### Phase 6 + polish (2026-12-14, `feat/phase6-polish`)
+
+- **XWayland (PLAN phase 6)**: `--features xwayland` compiles and runs;
+  real `xterm` maps against the compositor's Xwayland, gets the themed
+  SSD frame (pixel-checked), and is reaped when the client dies.
+  Runtime-skips when no `Xwayland` binary exists. X11 windows clamp
+  right of the panel and land on the current desk like xdg ones.
+  (`xterm`/`xwayland` apt packages installed on the dev box for the tier.)
+- **Toolchest actions launch real apps**: `AIIRO_CMD_<LABEL>` env vars
+  (upper snake, non-alnum → `_`) hold a command line run via `sh -c`
+  with `WAYLAND_DISPLAY` set. No era apps are baked in — unset is an
+  honest no-op. Tested end to end (Help → testclient window appears).
+- **Shade is a real roll-up**: shaded windows paint chrome-only (no
+  content strip) and no longer swallow clicks below the title bar
+  (`window_visible_bbox`).
+- **Alt+F4** closes the focused window (era-standard; named in PLAN).
+- **Hit model re-anchored to the render (major latent bug fixed).**
+  The anvil-copied SSD model put the header hit area at `loc..loc+32`
+  and extended the bbox DOWNWARD, while the render paints the chrome
+  ABOVE `loc` — the visible title bar was unclickable on a real device
+  and clicks 0–23 px *inside the content* triggered header actions.
+  Worse, the legacy `HeaderBar::clicked` closed the window on the
+  rightmost button — where the MEASURED theme paints Realize (no close
+  button exists). Now: bbox == drawn frame rect; header hit = painted
+  chrome rows only; button hits go through `aiiro_theme::hit_test_button`
+  (painting and clicking share one geometry, invariant #12 discipline);
+  Minimize→minimize, Realize→maximize, plain bar press→move (4DWM).
+  `aiiro_theme::button_rect` made panic-proof (saturating) for
+  degenerate widths.
+- Tests: +1 xwayland, +1 shade, +1 toolchest-launch, +1 keybinding
+  (lib tier 7); frame_menu tier 13.
+
+### Deviations from PLAN §5 numbering (honesty note)
+
+Actual order so far: desks (PLAN-5 part) early in Phase 4; Front Panel
+in-compositor (not a layer-shell `aiiro-panel` app) in Phase 5;
+PLAN-4 `config.toml` still open — Toolchest commands are env vars for
+now and should migrate into it.
+
 ### Phase 5 — Front Panel (2026-12-14, `feat/front-panel`)
 
 - **Toolchest painted from measurement** (`tests/reference/

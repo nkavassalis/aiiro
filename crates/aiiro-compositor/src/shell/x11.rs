@@ -69,6 +69,16 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
         };
         xsurface.configure(Some(bbox)).unwrap();
         window.set_ssd(!xsurface.is_decorated());
+        // 4DWM: the panel is always on top; nothing lands under it.
+        if self.panel_enabled {
+            if let Some(loc) = self.space.element_location(&window) {
+                let min_x = aiiro_theme::PANEL_W as i32 + 4;
+                if loc.x < min_x {
+                    self.space.map_element(window.clone(), (min_x, loc.y), true);
+                }
+            }
+        }
+        window.decoration_state().desk = self.current_desk;
     }
 
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, window: X11Surface) {

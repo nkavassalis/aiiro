@@ -22,15 +22,18 @@ fn right_click_header(h: &mut Harness, window: &WindowElement, x_in_win: f64) ->
         .state
         .space
         .element_location(window)
-        .map(|l| Point::from((l.x as f64 + x_in_win, l.y as f64 + 10.0)))
+        .map(|l| Point::from((l.x as f64 + x_in_win, l.y as f64 - 10.0)))
         .expect("window mapped");
     let (target, _) = window
-        .surface_under(Point::from((x_in_win, 10.0)), WindowSurfaceType::ALL)
-        .expect("header hit area is hit-testable");
+        .surface_under(Point::from((x_in_win, -10.0)), WindowSurfaceType::ALL)
+        .expect("header hit area is hit-testable (painted title bar)");
     let pointer = h.state.seat.get_pointer().unwrap();
+    let win_loc = h.state.space.element_location(window).unwrap().to_f64();
+    // Focus point = window loc; event location = global over the
+    // PAINTED title bar (loc.y - 10).
     pointer.motion(
         &mut h.state,
-        Some((target, loc)),
+        Some((target, win_loc)),
         &MotionEvent {
             location: loc,
             serial: SERIAL_COUNTER.next_serial(),
@@ -217,4 +220,54 @@ fn iconified_window_shows_panel_icon_and_click_restores() {
     let mut c = c;
     let _ = c.kill();
     let _ = c.wait();
+}
+
+#[test]
+fn toolchest_item_launches_its_configured_app() {
+    skip_if_system_lib!();
+    let mut h = Harness::boot();
+    // The Help toolchest item's single entry is "Help Browser"; point it
+    // at our testclient so the launch is observable end to end.
+    let exe = common::sibling_binary("aiiro-testclient");
+    std::env::set_var(
+        "AIIRO_CMD_HELP_BROWSER",
+        format!("{} --title toolchestapp --width 200 --height 150 --lifetime-secs 15 --ssd", exe.display()),
+    );
+
+    let layout = PanelLayout::new(h.state.desk_count, 0);
+    let help_row = layout.toolchest_y + PANEL_ROW_H + 5 * PANEL_ROW_H + PANEL_ROW_H / 2;
+    panel_click(&mut h, 59.0, help_row as f64);
+    assert!(h.state.frame_menu_open());
+    h.state.menu_key(Keysym::Return, true); // activate "Help Browser"
+
+    h.pump_until(Duration::from_secs(15), |h| {
+        h.state.space.elements().any(|w| {
+            w.0.toplevel().is_some_and(|t| {
+                let surface = t.wl_surface().clone();
+                smithay::wayland::compositor::with_states(&surface, |states| {
+                    states
+                        .data_map
+                        .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
+                        .map(|d| d.lock().unwrap().title.as_deref() == Some("toolchestapp"))
+                        .unwrap_or(false)
+                })
+            })
+        })
+    });
+    assert!(
+        h.state.space.elements().any(|w| {
+            w.0.toplevel().is_some_and(|t| {
+                let surface = t.wl_surface().clone();
+                smithay::wayland::compositor::with_states(&surface, |states| {
+                    states
+                        .data_map
+                        .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
+                        .map(|d| d.lock().unwrap().title.as_deref() == Some("toolchestapp"))
+                        .unwrap_or(false)
+                })
+            })
+        }),
+        "toolchest activation must launch the AIIRO_CMD_* app on our socket"
+    );
+    std::env::remove_var("AIIRO_CMD_HELP_BROWSER");
 }

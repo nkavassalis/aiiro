@@ -74,16 +74,20 @@ fn right_click_header(h: &mut Harness, window: &WindowElement, x_in_win: f64) ->
         .state
         .space
         .element_location(window)
-        .map(|l| Point::from((l.x as f64 + x_in_win, l.y as f64 + 10.0)))
+        .map(|l| Point::from((l.x as f64 + x_in_win, l.y as f64 - 10.0)))
         .expect("window mapped");
     // surface_under takes a WINDOW-RELATIVE location.
     let (target, _) = window
-        .surface_under(Point::from((x_in_win, 10.0)), WindowSurfaceType::ALL)
-        .expect("header hit area is hit-testable");
+        .surface_under(Point::from((x_in_win, -10.0)), WindowSurfaceType::ALL)
+        .expect("header hit area is hit-testable (painted title bar)");
     let pointer = h.state.seat.get_pointer().unwrap();
+    let win_loc = h.state.space.element_location(window).unwrap().to_f64();
+    // Focus point = window loc; event location = global over the
+    // PAINTED title bar (loc.y - 10) — smithay derives the target-
+    // relative position the SSD handler sees.
     pointer.motion(
         &mut h.state,
-        Some((target, loc)),
+        Some((target, win_loc)),
         &MotionEvent {
             location: loc,
             serial: SERIAL_COUNTER.next_serial(),
@@ -172,9 +176,13 @@ fn right_click_on_client_area_does_not_open_menu() {
         .surface_under(Point::from((160.0, 120.0 + aiiro::shell::HEADER_BAR_HEIGHT as f64)), WindowSurfaceType::ALL)
         .expect("client hit area");
     let pointer = h.state.seat.get_pointer().unwrap();
+    let win_loc = h.state.space.element_location(&window).unwrap().to_f64();
+    // Focus point = window loc; event location = global over the
+    // PAINTED title bar (loc.y - 10) — smithay derives the target-
+    // relative position the SSD handler sees.
     pointer.motion(
         &mut h.state,
-        Some((target, loc)),
+        Some((target, win_loc)),
         &MotionEvent {
             location: loc,
             serial: SERIAL_COUNTER.next_serial(),
@@ -569,6 +577,57 @@ fn alt_space_opens_frame_menu_on_focused_window() {
     assert!(
         !h.state.space.elements().any(|w| w == &window),
         "menu must be fully keyboard-operable"
+    );
+    end_client(child);
+}
+
+#[test]
+fn shade_rolls_up_to_title_bar_only() {
+    skip_if_system_lib!();
+    let mut h = Harness::boot();
+    let child = h.spawn_client_opts("shade", 320, 240, 30, true);
+    let window = wait_for_buffered_window(&mut h, "shade");
+    h.state
+        .space
+        .map_element(window.clone(), Point::from((300, 300)), true);
+
+    // Shade via the frame menu (index 4: Move Size Minimize Maximize Shade).
+    assert!(right_click_header(&mut h, &window, 100.0));
+    for _ in 0..4 {
+        h.state.menu_key(Keysym::Down, true);
+    }
+    h.state.menu_key(Keysym::Return, true);
+    assert!(window.decoration_state().shaded);
+
+    // Menu activation does not itself focus; focus it the way a click
+    // would (the render pass reads keyboard focus for active/inactive).
+    h.state.seat.get_keyboard().unwrap().set_focus(
+        &mut h.state,
+        Some(aiiro::focus::KeyboardFocusTarget::Window(window.0.clone())),
+        SERIAL_COUNTER.next_serial(),
+    );
+    let pm = h.state.render_offscreen(1024, 768);
+    let px = |x: u32, y: u32| {
+        let p = pm.pixels()[y as usize * pm.width() as usize + x as usize];
+        (p.red(), p.green(), p.blue(), p.alpha())
+    };
+    // The chrome still paints.
+    let [r, g, b] = aiiro_theme::ACTIVE_FACE;
+    assert_eq!(px(300 + 120, 300 - 10), (r, g, b, 255), "title bar remains");
+    // Where the body used to be: pure desktop (no frame, no content).
+    let [dr, dg, db] = aiiro_theme::DESKTOP;
+    assert_eq!(px(300 + 160, 300 + 100), (dr, dg, db, 255), "body rolled up");
+
+    // Clicks below the title bar reach through the rolled-up window.
+    use smithay::utils::Point as P;
+    // The chrome occupies loc.y - TOP_CHROME .. loc.y (+ bottom strip).
+    assert!(
+        h.state.desk_element_under(P::from((460.0, 290.0))).is_some(),
+        "title bar is still clickable"
+    );
+    assert!(
+        h.state.desk_element_under(P::from((460.0, 400.0))).is_none(),
+        "below the chrome a shaded window must not swallow clicks"
     );
     end_client(child);
 }

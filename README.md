@@ -53,7 +53,13 @@ then the X11 backend is the way to see it run.
 | Ctrl+Alt+Shift+←/→ | send focused window to another desk |
 | Super+Tab | cycle windows (MRU, current desk only) |
 | Super+Shift+Tab | restore most-recently-minimized (**stopgap** — Phase 5 Front Panel is the 4DWM way) |
+| Alt+F4 | close focused window |
 | Super+q | quit |
+
+Toolchest items launch commands from `AIIRO_CMD_<LABEL>` env vars
+(upper snake case, e.g. `AIIRO_CMD_HELP_BROWSER`), run with the
+compositor's `WAYLAND_DISPLAY` — unset means an honest no-op.
+(`config.toml` will own these later; see PLAN phase 4.)
 
 ## Testing
 

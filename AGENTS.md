@@ -187,6 +187,23 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
    switcher was a panel widget, Phase 5); shift branches precede plain
    ones in the table (same keysym). Restore-from-minimized jumps to
    the window's desk (4DWM panel-restore behavior).
+5b. **SSD hit model == the drawn frame** (2026-12-14 re-anchor):
+   `WindowElement::bbox` returns the drawn frame rect (extends ABOVE
+   `loc` by `TOP_CHROME`, around it by `inset`); header hit rows are
+   the PAINTED bar rows in FRAME-local coords; button clicks go
+   through `aiiro_theme::hit_test_button(frame_width, ..)` — never
+   hand-rolled button math (the legacy anvil close-on-rightmost logic
+   contradicted the measured theme and was deleted: Minimize→minimize,
+   Realize→maximize, bar press→move). `HeaderBar` stores FRAME-local
+   pointer + FRAME width; `hovered_at(fw)` is what the render uses.
+   Test pointer helpers must pass focus point = window loc and event
+   location = global over the painted bar. The GL path in `element.rs`
+   still assumes the old positions — Phase 7.
+5c. **Shade** = chrome-only render + `window_visible_bbox` (clicks
+   below the title bar reach through).
+5d. **Toolchest launches** are `AIIRO_CMD_<LABEL>` env vars (`sh -c`,
+   WAYLAND_DISPLAY set); migrate to `config.toml` when phase-4 config
+   lands. No era apps baked in.
 6. Click focuses + raises; `Super+Tab` cycles MRU and raises;
    `Super+Shift+Tab` restores the most-recently-minimized window
    (STOPGAP — the Phase-5 Front Panel is the 4DWM restore path; remove

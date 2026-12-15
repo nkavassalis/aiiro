@@ -81,6 +81,22 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             KeyAction::MoveWindowPrevDesk => self.move_focused_window_desk(-1),
             KeyAction::MoveWindowNextDesk => self.move_focused_window_desk(1),
 
+            KeyAction::CloseFocused => {
+                let focused = self
+                    .seat
+                    .get_keyboard()
+                    .and_then(|kb| kb.current_focus())
+                    .and_then(|t| match t {
+                        crate::focus::KeyboardFocusTarget::Window(w) => {
+                            self.space.elements().find(|e| e.0 == w).cloned()
+                        }
+                        _ => None,
+                    });
+                if let Some(window) = focused {
+                    self.activate_menu_item(&window, "Close");
+                }
+            }
+
             KeyAction::Quit => {
                 info!("Quitting.");
                 self.running.store(false, Ordering::SeqCst);
@@ -1439,6 +1455,8 @@ enum KeyAction {
     /// Send the focused window to another desk (Ctrl+Alt+Shift+arrows).
     MoveWindowPrevDesk,
     MoveWindowNextDesk,
+    /// Alt+F4 — close the focused window (era-standard; named in PLAN).
+    CloseFocused,
     /// Trigger a vt-switch
     VtSwitch(i32),
     /// run a command
@@ -1474,6 +1492,8 @@ fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Optio
     } else if modifiers.logo && keysym == Keysym::Tab {
         // Super+Tab = cycle views (4DWM next window)
         Some(KeyAction::ChangeView)
+    } else if modifiers.alt && !modifiers.logo && !modifiers.ctrl && keysym == Keysym::F4 {
+        Some(KeyAction::CloseFocused)
     } else if modifiers.ctrl && modifiers.alt && modifiers.shift && keysym == Keysym::Left {
         // Shift branches FIRST: the plain Ctrl+Alt branch would also
         // match with shift held (same keysym).
@@ -1596,6 +1616,19 @@ mod keybinding_tests {
                 keysyms::KEY_Left.into()
             ),
             Some(KeyAction::PrevDesk)
+        ));
+    }
+
+    #[test]
+    fn alt_f4_closes_focused() {
+        assert!(matches!(
+            process_keyboard_shortcut(mods(false, false, false, true), keysyms::KEY_F4.into()),
+            Some(KeyAction::CloseFocused)
+        ));
+        // Super+F4 must not (future: maximize-vertically idiom).
+        assert!(!matches!(
+            process_keyboard_shortcut(mods(true, false, false, false), keysyms::KEY_F4.into()),
+            Some(KeyAction::CloseFocused)
         ));
     }
 

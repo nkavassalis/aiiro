@@ -178,7 +178,12 @@ pub fn button_rect(width: u32, button: Button) -> (u32, u32, u32, u32) {
     let y = OUTLINE_PX + 8;
     let x = match button {
         Button::Minimize => inset + BUTTON_GAP,
-        Button::Realize => width - inset - BUTTON_GAP - BUTTON_W,
+        // saturating: a frame narrower than its own buttons is degenerate
+        // (never painted), but the theme must never panic on input.
+        Button::Realize => width
+            .saturating_sub(inset)
+            .saturating_sub(BUTTON_GAP)
+            .saturating_sub(BUTTON_W),
     };
     (x, y, BUTTON_W, BUTTON_H)
 }
