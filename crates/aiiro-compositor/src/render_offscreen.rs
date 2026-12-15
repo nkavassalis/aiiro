@@ -132,18 +132,16 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 // aiiro-theme (the single source of truth for chrome
                 // pixels; hit areas derive from the same geometry).
                 let content = window.0.geometry();
-                // Shade (roll-up): chrome only — the client area collapses.
-                let content_h = if shaded { 1 } else { content.size.h.max(1) };
+                // Shade (roll-up): the client area collapses to nothing —
+                // the frame is the title bar + its own borders (4DWM).
+                let content_h = if shaded { 0 } else { content.size.h.max(1) };
                 let (fw, fh) =
                     aiiro_theme::frame_size(content.size.w.max(1) as u32, content_h as u32);
                 let hb = &window.decoration_state().header_bar;
-                // anvil's SSD tracks two hovers; the right-hand one maps
-                // to our Realize button (the frame's only right button).
-                let hovered = if hb.maximize_button_hover {
-                    Some(aiiro_theme::Button::Realize)
-                } else {
-                    None
-                };
+                // Frame-local hover against the exact frame width we
+                // are about to paint (painting and hit-testing share
+                // aiiro_theme's button geometry).
+                let hovered = hb.hovered_at(fw);
                 let active = focused.as_ref().is_some_and(|w| *w == window.0);
                 let state = aiiro_theme::FrameState {
                     active,

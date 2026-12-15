@@ -33,6 +33,16 @@ use crate::{focus::PointerFocusTarget, state::Backend, AnvilState};
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowElement(pub Window);
 
+/// Target-relative pointer position -> FRAME-local (the frame is drawn
+/// at window loc - (inset, TOP_CHROME); smithay hands us location
+/// relative to the focus point, which for SSD is the window loc).
+fn frame_local(loc: &Point<f64, Logical>) -> Point<f64, Logical> {
+    smithay::utils::Point::from((
+        loc.x + (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP) as f64,
+        loc.y + aiiro_theme::TOP_CHROME as f64,
+    ))
+}
+
 impl WindowElement {
     pub fn surface_under(
         &self,
@@ -40,16 +50,22 @@ impl WindowElement {
         window_type: WindowSurfaceType,
     ) -> Option<(PointerFocusTarget, Point<i32, Logical>)> {
         let state = self.decoration_state();
-        if state.is_ssd && location.y < HEADER_BAR_HEIGHT as f64 {
+        let inset = (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP) as f64;
+        if state.is_ssd
+            && location.y < 0.0
+            && location.y >= -(aiiro_theme::TOP_CHROME as f64)
+            && location.x >= -inset
+            && location.x < (self.0.geometry().size.w as f64 + inset)
+        {
+            // The drawn chrome lives ABOVE the content location (the
+            // render pass paints the frame at loc - (inset, TOP_CHROME));
+            // the old anvil model put the hit header at loc..loc+32, a
+            // 32px misalignment that made the visible title bar
+            // unclickable. Hit model now matches the measured render.
             return Some((PointerFocusTarget::SSD(SSD(self.clone())), Point::default()));
         }
-        let offset = if state.is_ssd {
-            Point::from((0, HEADER_BAR_HEIGHT))
-        } else {
-            Point::default()
-        };
 
-        let surface_under = self.0.surface_under(location - offset.to_f64(), window_type);
+        let surface_under = self.0.surface_under(location, window_type);
         let (under, loc) = match self.0.underlying_surface() {
             WindowSurface::Wayland(_) => {
                 surface_under.map(|(surface, loc)| (PointerFocusTarget::WlSurface(surface), loc))
@@ -59,7 +75,9 @@ impl WindowElement {
                 surface_under.map(|(_, loc)| (PointerFocusTarget::X11Surface(s.clone()), loc))
             }
         }?;
-        Some((under, loc + offset))
+        // Content renders AT the window location (no header offset —
+        // the chrome lives above loc, not inside it).
+        Some((under, loc))
     }
 
     pub fn with_surfaces<F>(&self, processor: F)
@@ -166,7 +184,7 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for SSD {
     ) {
         let mut state = self.0.decoration_state();
         if state.is_ssd {
-            state.header_bar.pointer_enter(event.location);
+            state.header_bar.pointer_enter(frame_local(&event.location));
         }
     }
     fn motion(
@@ -177,7 +195,7 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for SSD {
     ) {
         let mut state = self.0.decoration_state();
         if state.is_ssd {
-            state.header_bar.pointer_enter(event.location);
+            state.header_bar.pointer_enter(frame_local(&event.location));
         }
     }
     fn relative_motion(
@@ -212,18 +230,26 @@ impl<BackendData: Backend> PointerTarget<AnvilState<BackendData>> for SSD {
             // 4DWM: right-click on the frame opens the frame menu at the
             // pointer (the canonical interaction). Only the header bar
             // region counts as "the frame" for this.
+            // Painted header rows (frame-local): below the top border
+            // strip + its separator, above the bottom separator.
+            let bar_top = (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP + 1) as f64;
             let on_header = event.state == smithay::backend::input::ButtonState::Pressed
                 && event.button == crate::shell::BTN_RIGHT
-                && pointer_loc.is_some_and(|p| p.y < super::HEADER_BAR_HEIGHT as f64);
+                && pointer_loc.is_some_and(|p| {
+                    p.y >= bar_top && p.y < bar_top + aiiro_theme::HEADER_H as f64
+                });
             if on_header {
                 let at = data
                     .space
                     .element_location(&self.0)
                     .map(|loc| {
                         let p = pointer_loc.unwrap();
+                        // frame-local -> global: frame origin + p
                         smithay::utils::Point::from((
-                            loc.x as f64 + p.x,
-                            loc.y as f64 + p.y,
+                            loc.x as f64
+                                - (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP) as f64
+                                + p.x,
+                            loc.y as f64 - aiiro_theme::TOP_CHROME as f64 + p.y,
                         ))
                     })
                     .unwrap_or_default();
@@ -398,16 +424,27 @@ impl SpaceElement for WindowElement {
     fn bbox(&self) -> Rectangle<i32, Logical> {
         let mut bbox = SpaceElement::bbox(&self.0);
         if self.decoration_state().is_ssd {
-            bbox.size.h += HEADER_BAR_HEIGHT;
+            // Exactly the drawn frame rect: (loc - (inset, TOP_CHROME))
+            // .. (loc + size + (inset, inset)).
+            let inset = aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP;
+            bbox.loc.x -= inset as i32;
+            bbox.loc.y -= aiiro_theme::TOP_CHROME as i32;
+            bbox.size.w += 2 * inset as i32;
+            bbox.size.h += aiiro_theme::TOP_CHROME as i32 + inset as i32;
         }
         bbox
     }
     fn is_in_input_region(&self, point: &Point<f64, Logical>) -> bool {
         if self.decoration_state().is_ssd {
-            point.y < HEADER_BAR_HEIGHT as f64
+            // `point` is element-local (bbox origin = frame top-left).
+            point.y < aiiro_theme::TOP_CHROME as f64
                 || SpaceElement::is_in_input_region(
                     &self.0,
-                    &(*point - Point::from((0.0, HEADER_BAR_HEIGHT as f64))),
+                    &(*point
+                        - Point::from((
+                            (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP) as f64,
+                            aiiro_theme::TOP_CHROME as f64,
+                        ))),
                 )
         } else {
             SpaceElement::is_in_input_region(&self.0, point)

@@ -41,6 +41,16 @@ pub struct FrameMenuState {
     pub height: u32,
 }
 
+/// Env lookup for a Toolchest item's command line.
+fn toolchest_command(label: &str) -> Option<String> {
+    let key: String = label
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
+        .collect();
+    let var = format!("AIIRO_CMD_{key}");
+    std::env::var(var).ok().filter(|v| !v.trim().is_empty())
+}
+
 /// The client-set toplevel title (xdg role data).
 fn window_title_of(window: &WindowElement) -> String {
     let Some(surface) = window.0.toplevel().map(|t| t.wl_surface().clone()) else {
@@ -211,6 +221,25 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         });
     }
 
+    /// Spawn a Toolchest app with the compositor's socket in its env.
+    fn launch_toolchest_app(&mut self, cmd: &str) {
+        tracing::info!(cmd, "toolchest launch");
+        let envs = self
+            .socket_name
+            .clone()
+            .map(|v| ("WAYLAND_DISPLAY", v))
+            .into_iter()
+            .collect::<Vec<_>>();
+        if let Err(e) = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(cmd)
+            .envs(envs)
+            .spawn()
+        {
+            tracing::warn!(cmd, err = %e, "toolchest launch failed");
+        }
+    }
+
     /// Pointer press inside the panel strip: act on the hit region.
     /// Returns true when the panel consumed the event.
     pub fn panel_button_press(&mut self, loc: Point<f64, Logical>) -> bool {
@@ -339,9 +368,16 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
     fn activate_menu(&mut self, menu: &FrameMenuState, label: &str) {
         match menu.kind {
             MenuKind::Toolchest => {
-                // Toolchest items launch apps — Phase 6 (the labels are
-                // measured; the actions need real applications).
-                tracing::debug!(label, "toolchest item (app launch is Phase 6)");
+                // Phase 6: launch the command configured for this item.
+                // No default apps are baked in (this box has none of the
+                // era's); AIIRO_CMD_<LABEL> (upper snake, non-alnum -> _)
+                // sets the command line, run via `sh -c` with
+                // WAYLAND_DISPLAY set. Unset -> honest no-op.
+                if let Some(cmd) = toolchest_command(label) {
+                    self.launch_toolchest_app(&cmd);
+                } else {
+                    tracing::debug!(label, "toolchest item has no AIIRO_CMD_* binding");
+                }
             }
             MenuKind::Frame => {
                 if let Some(window) = &menu.window {

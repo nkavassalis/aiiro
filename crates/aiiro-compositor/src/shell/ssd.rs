@@ -40,8 +40,15 @@ pub struct WindowState {
 
 #[derive(Debug, Clone)]
 pub struct HeaderBar {
+    /// FRAME-local pointer position (frame pixmap coordinates: origin at
+    /// the frame's top-left, i.e. window loc minus (inset, TOP_CHROME)).
+    /// Painting and hit-testing share `aiiro_theme`'s geometry — the
+    /// legacy anvil two-right-buttons model was removed (it contradicted
+    /// the MEASURED theme: minimize left, realize right, no close).
     pub pointer_loc: Option<Point<f64, Logical>>,
+    /// FRAME width (content + 2 * inset), matching `draw_frame`'s width.
     pub width: u32,
+    pub hovered: Option<aiiro_theme::Button>,
     pub close_button_hover: bool,
     pub maximize_button_hover: bool,
     pub background: SolidColorBuffer,
@@ -62,10 +69,54 @@ const BUTTON_WIDTH: u32 = 32;
 impl HeaderBar {
     pub fn pointer_enter(&mut self, loc: Point<f64, Logical>) {
         self.pointer_loc = Some(loc);
+        let hovered = if loc.x >= 0.0 && loc.y >= 0.0 {
+            aiiro_theme::hit_test_button(self.width, loc.x as u32, loc.y as u32)
+        } else {
+            None
+        };
+        self.hovered = hovered;
+        // GL-path cosmetics (Phase 7 GPU box; offscreen uses `hovered`).
+        self.maximize_button_hover = hovered == Some(aiiro_theme::Button::Realize);
+        self.close_button_hover = hovered == Some(aiiro_theme::Button::Minimize);
+    }
+
+    /// Touch on the header behaves like a press (no hover tracking).
+    pub fn touch_down<BackendData: Backend>(
+        &mut self,
+        seat: &Seat<AnvilState<BackendData>>,
+        state: &mut AnvilState<BackendData>,
+        window: &WindowElement,
+        serial: Serial,
+    ) {
+        self.clicked(seat, state, window, serial);
+    }
+
+    pub fn touch_up<BackendData: Backend>(
+        &mut self,
+        _seat: &Seat<AnvilState<BackendData>>,
+        _state: &mut AnvilState<BackendData>,
+        _window: &WindowElement,
+        _serial: Serial,
+    ) {
+    }
+
+    /// Hover computed against the current FRAME width (the render pass
+    /// knows it exactly; `self.width` is GL-path bookkeeping).
+    pub fn hovered_at(&self, frame_width: u32) -> Option<aiiro_theme::Button> {
+        self.pointer_loc.as_ref().and_then(|loc| {
+            if loc.x >= 0.0 && loc.y >= 0.0 {
+                aiiro_theme::hit_test_button(frame_width, loc.x as u32, loc.y as u32)
+            } else {
+                None
+            }
+        })
     }
 
     pub fn pointer_leave(&mut self) {
         self.pointer_loc = None;
+        self.hovered = None;
+        self.maximize_button_hover = false;
+        self.close_button_hover = false;
     }
 
     pub fn clicked<BackendData: Backend>(
@@ -75,29 +126,25 @@ impl HeaderBar {
         window: &WindowElement,
         serial: Serial,
     ) {
-        match self.pointer_loc.as_ref() {
-            Some(loc) if loc.x >= (self.width.saturating_sub(BUTTON_WIDTH)) as f64 => {
-                match window.0.underlying_surface() {
-                    WindowSurface::Wayland(w) => w.send_close(),
-                    #[cfg(feature = "xwayland")]
-                    WindowSurface::X11(w) => {
-                        let _ = w.close();
-                    }
-                };
+        // The MEASURED frame has two buttons (minimize left, realize
+        // right, NO close) — hit-testing goes through aiiro_theme so
+        // painting and clicks cannot disagree (invariant #12 discipline).
+        // The legacy anvil close/maximize-right-buttons model was
+        // removed: it contradicted the painted theme.
+        let frame_width =
+            (window.0.geometry().size.w + 2 * (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP) as i32)
+                .max(0) as u32;
+        let button = self.hovered_at(frame_width);
+        match button {
+            Some(aiiro_theme::Button::Minimize) => {
+                state.activate_menu_item(window, "Minimize");
             }
-            Some(loc) if loc.x >= (self.width.saturating_sub(BUTTON_WIDTH * 2)) as f64 => {
-                match window.0.underlying_surface() {
-                    WindowSurface::Wayland(w) => state.maximize_request(w.clone()),
-                    #[cfg(feature = "xwayland")]
-                    WindowSurface::X11(w) => {
-                        let surface = w.clone();
-                        state
-                            .handle
-                            .insert_idle(move |data| data.maximize_request_x11(&surface));
-                    }
-                };
+            Some(aiiro_theme::Button::Realize) => {
+                state.activate_menu_item(window, "Maximize");
             }
-            Some(_) => {
+            None => {
+                // Plain title-bar press: 4DWM drags the window from the
+                // title bar (same grab as Super+drag from anywhere).
                 match window.0.underlying_surface() {
                     WindowSurface::Wayland(w) => {
                         let seat = seat.clone();
@@ -113,75 +160,9 @@ impl HeaderBar {
                             .handle
                             .insert_idle(move |data| data.move_request_x11(&window));
                     }
-                };
+                }
             }
-            _ => {}
-        };
-    }
-
-    pub fn touch_down<BackendData: Backend>(
-        &mut self,
-        seat: &Seat<AnvilState<BackendData>>,
-        state: &mut AnvilState<BackendData>,
-        window: &WindowElement,
-        serial: Serial,
-    ) {
-        match self.pointer_loc.as_ref() {
-            Some(loc) if loc.x >= (self.width.saturating_sub(BUTTON_WIDTH)) as f64 => {}
-            Some(loc) if loc.x >= (self.width.saturating_sub(BUTTON_WIDTH * 2)) as f64 => {}
-            Some(_) => {
-                match window.0.underlying_surface() {
-                    WindowSurface::Wayland(w) => {
-                        let seat = seat.clone();
-                        let toplevel = w.clone();
-                        state
-                            .handle
-                            .insert_idle(move |data| data.move_request_xdg(&toplevel, &seat, serial));
-                    }
-                    #[cfg(feature = "xwayland")]
-                    WindowSurface::X11(w) => {
-                        let window = w.clone();
-                        state
-                            .handle
-                            .insert_idle(move |data| data.move_request_x11(&window));
-                    }
-                };
-            }
-            _ => {}
-        };
-    }
-
-    pub fn touch_up<BackendData: Backend>(
-        &mut self,
-        _seat: &Seat<AnvilState<BackendData>>,
-        state: &mut AnvilState<BackendData>,
-        window: &WindowElement,
-        _serial: Serial,
-    ) {
-        match self.pointer_loc.as_ref() {
-            Some(loc) if loc.x >= (self.width.saturating_sub(BUTTON_WIDTH)) as f64 => {
-                match window.0.underlying_surface() {
-                    WindowSurface::Wayland(w) => w.send_close(),
-                    #[cfg(feature = "xwayland")]
-                    WindowSurface::X11(w) => {
-                        let _ = w.close();
-                    }
-                };
-            }
-            Some(loc) if loc.x >= (self.width.saturating_sub(BUTTON_WIDTH * 2)) as f64 => {
-                match window.0.underlying_surface() {
-                    WindowSurface::Wayland(w) => state.maximize_request(w.clone()),
-                    #[cfg(feature = "xwayland")]
-                    WindowSurface::X11(w) => {
-                        let surface = w.clone();
-                        state
-                            .handle
-                            .insert_idle(move |data| data.maximize_request_x11(&surface));
-                    }
-                };
-            }
-            _ => {}
-        };
+        }
     }
 
     pub fn redraw(&mut self, width: u32) {
@@ -287,6 +268,7 @@ impl WindowElement {
             RefCell::new(WindowState {
                 is_ssd: false,
                 header_bar: HeaderBar {
+                    hovered: None,
                     pointer_loc: None,
                     width: 0,
                     close_button_hover: false,

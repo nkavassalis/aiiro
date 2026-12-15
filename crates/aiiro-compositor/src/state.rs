@@ -267,11 +267,25 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             .elements()
             .rev()
             .filter(|w| self.window_on_current_desk(w))
-            .find(|w| {
-                self.space
-                    .element_bbox(w)
-                    .is_some_and(|bbox| bbox.contains(pos_i))
-            })
+            .find(|w| self.window_visible_bbox(w).is_some_and(|bbox| bbox.contains(pos_i)))
+    }
+
+    /// Hit-test bbox: the Space bbox, but a SHADED (rolled-up) window is
+    /// only its title bar — clicks below the chrome reach through, as in
+    /// 4DWM. Use this (not `element_bbox`) for anything user-facing.
+    pub fn window_visible_bbox(
+        &self,
+        window: &crate::shell::WindowElement,
+    ) -> Option<smithay::utils::Rectangle<i32, smithay::utils::Logical>> {
+        let bbox = self.space.element_bbox(window)?;
+        if window.decoration_state().shaded {
+            Some(smithay::utils::Rectangle::new(
+                bbox.loc,
+                (bbox.size.w, aiiro_theme::TOP_CHROME as i32).into(),
+            ))
+        } else {
+            Some(bbox)
+        }
     }
 
     /// Switch to `desk` (wrapping), focus its topmost window, repaint.
