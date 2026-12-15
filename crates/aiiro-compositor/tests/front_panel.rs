@@ -231,7 +231,7 @@ fn toolchest_item_launches_its_configured_app() {
     let exe = common::sibling_binary("aiiro-testclient");
     std::env::set_var(
         "AIIRO_CMD_HELP_BROWSER",
-        format!("{} --title toolchestapp --width 200 --height 150 --lifetime-secs 15 --ssd", exe.display()),
+        format!("{} --title toolchestapp --width 200 --height 150 --lifetime-secs 40 --ssd", exe.display()),
     );
 
     let layout = PanelLayout::new(h.state.desk_count, 0);

@@ -9,7 +9,6 @@ use smithay::{
     desktop::WindowSurface,
     input::Seat,
     utils::{Logical, Point, Serial},
-    wayland::shell::xdg::XdgShellHandler,
 };
 
 use std::cell::{RefCell, RefMut};
@@ -236,13 +235,20 @@ impl<R: Renderer> AsRenderElements<R> for HeaderBar {
         scale: smithay::utils::Scale<f64>,
         alpha: f32,
     ) -> Vec<C> {
-        let header_end_offset: Point<i32, Logical> = Point::from((self.width as i32, 0));
-        let button_offset: Point<i32, Logical> = Point::from((BUTTON_WIDTH as i32, 0));
+        // `location` is the FRAME origin (see `ssd_frame_origin`).
+        // Button placement comes from the same `aiiro_theme::button_rect`
+        // the offscreen painter uses — painting and hit-testing share one
+        // geometry. The SolidColor buffers are Phase-7 placeholders for
+        // theme-painted buttons (their 32px squares overshoot the 27x21
+        // rects; the GPU box iteration replaces them wholesale).
+        let (mx, my, _, _) = aiiro_theme::button_rect(self.width, aiiro_theme::Button::Minimize);
+        let (rx, ry, _, _) = aiiro_theme::button_rect(self.width, aiiro_theme::Button::Realize);
 
         vec![
             SolidColorRenderElement::from_buffer(
                 &self.close_button,
-                location + (header_end_offset - button_offset).to_physical_precise_round(scale),
+                location + Point::<i32, Logical>::from((mx as i32, my as i32))
+                    .to_physical_precise_round(scale),
                 scale,
                 alpha,
                 Kind::Unspecified,
@@ -250,7 +256,8 @@ impl<R: Renderer> AsRenderElements<R> for HeaderBar {
             .into(),
             SolidColorRenderElement::from_buffer(
                 &self.maximize_button,
-                location + (header_end_offset - button_offset.upscale(2)).to_physical_precise_round(scale),
+                location + Point::<i32, Logical>::from((rx as i32, ry as i32))
+                    .to_physical_precise_round(scale),
                 scale,
                 alpha,
                 Kind::Unspecified,

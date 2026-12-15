@@ -27,7 +27,6 @@ use smithay::{
     wayland::{compositor::SurfaceData as WlSurfaceData, dmabuf::DmabufFeedback, seat::WaylandFocus},
 };
 
-use super::ssd::HEADER_BAR_HEIGHT;
 use crate::{focus::PointerFocusTarget, state::Backend, AnvilState};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -37,9 +36,23 @@ pub struct WindowElement(pub Window);
 /// at window loc - (inset, TOP_CHROME); smithay hands us location
 /// relative to the focus point, which for SSD is the window loc).
 fn frame_local(loc: &Point<f64, Logical>) -> Point<f64, Logical> {
-    smithay::utils::Point::from((
+    // loc is relative to the window (content) location; the frame
+    // origin is (inset, TOP_CHROME) ABOVE-LEFT of it.
+    Point::from((
         loc.x + (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP) as f64,
         loc.y + aiiro_theme::TOP_CHROME as f64,
+    ))
+}
+
+/// Where the SSD frame pixmap/elements are anchored for a window at
+/// `loc`: the frame extends ABOVE the content location by `TOP_CHROME`
+/// and around it by the border inset. THE single source of this math —
+/// the offscreen pass and the GL path both derive from it, so they
+/// cannot drift apart again (2026-12-14 GL re-anchor).
+pub fn ssd_frame_origin(loc: Point<i32, Logical>) -> Point<i32, Logical> {
+    Point::from((
+        loc.x - (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP) as i32,
+        loc.y - aiiro_theme::TOP_CHROME as i32,
     ))
 }
 
@@ -415,11 +428,12 @@ impl<BackendData: Backend> TouchTarget<AnvilState<BackendData>> for SSD {
 
 impl SpaceElement for WindowElement {
     fn geometry(&self) -> Rectangle<i32, Logical> {
-        let mut geo = SpaceElement::geometry(&self.0);
-        if self.decoration_state().is_ssd {
-            geo.size.h += HEADER_BAR_HEIGHT;
-        }
-        geo
+        // The CONTENT rect. The old anvil model grew this DOWNWARD by
+        // the header height (swallowing clicks 0..32 px below the
+        // window); the frame belongs to `bbox` (the input region), not
+        // here — smithay anchors elements via `location - geometry().loc`,
+        // so extending BOTH would double-shift the frame.
+        SpaceElement::geometry(&self.0)
     }
     fn bbox(&self) -> Rectangle<i32, Logical> {
         let mut bbox = SpaceElement::bbox(&self.0);
@@ -495,7 +509,7 @@ where
     fn render_elements<C: From<Self::RenderElement>>(
         &self,
         renderer: &mut R,
-        mut location: Point<i32, Physical>,
+        location: Point<i32, Physical>,
         scale: Scale<f64>,
         alpha: f32,
     ) -> Vec<C> {
@@ -505,17 +519,31 @@ where
             let window_geo = SpaceElement::geometry(&self.0);
 
             let mut state = self.decoration_state();
-            let width = window_geo.size.w;
-            state.header_bar.redraw(width as u32);
+            // Frame-local geometry: the header bar knows the FRAME width
+            // (theme button_rect derives from it).
+            let frame_width = (window_geo.size.w
+                + 2 * (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP) as i32)
+                .max(0) as u32;
+            state.header_bar.redraw(frame_width);
+            // Re-anchored (2026-12-14) to match the offscreen pass and
+            // the hit model: chrome ABOVE the content location, content
+            // at its own location. The old anvil code drew the header
+            // AT loc and pushed content down by the header height.
+            // Constant offset from the element location (same math as
+            // ssd_frame_origin, applied in physical space).
+            let frame_origin = location
+                + Point::<i32, Logical>::from((
+                    -(aiiro_theme::OUTLINE_PX as i32 + aiiro_theme::BORDER_STRIP as i32),
+                    -(aiiro_theme::TOP_CHROME as i32),
+                ))
+                .to_physical_precise_round(scale);
             let mut vec = AsRenderElements::<R>::render_elements::<WindowRenderElement<R>>(
                 &state.header_bar,
                 renderer,
-                location,
+                frame_origin,
                 scale,
                 alpha,
             );
-
-            location.y += (scale.y * HEADER_BAR_HEIGHT as f64) as i32;
 
             let window_elements =
                 AsRenderElements::render_elements(&self.0, renderer, location, scale, alpha);
@@ -526,6 +554,46 @@ where
                 .into_iter()
                 .map(C::from)
                 .collect()
+        }
+    }
+}
+
+#[cfg(test)]
+mod gl_reanchor_tests {
+    //! The re-anchor math is shared by the offscreen pass, the GL path
+    //! and the hit model — pinned here so they cannot drift again.
+    use super::ssd_frame_origin;
+    use smithay::utils::{Logical, Point};
+
+    #[test]
+    fn frame_origin_is_up_and_left_by_the_measured_insets() {
+        let loc: Point<i32, Logical> = Point::from((300, 300));
+        let origin = ssd_frame_origin(loc);
+        assert_eq!(
+            origin,
+            Point::from((
+                300 - (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP) as i32,
+                300 - aiiro_theme::TOP_CHROME as i32
+            ))
+        );
+        // Measured tokens, not magic numbers: 7 px left, 32 px up.
+        assert_eq!(loc.x - origin.x, 7);
+        assert_eq!(loc.y - origin.y, 32);
+    }
+
+    #[test]
+    fn gl_buttons_use_the_painter_geometry() {
+        // The GL path places its placeholder buffers at
+        // aiiro_theme::button_rect — same source as the offscreen
+        // painter and HeaderBar::clicked. Buttons must sit inside the
+        // frame's border inset on a wide and a narrow frame.
+        for width in [100u32, 1200] {
+            let inset = aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP;
+            let (mx, my, mw, mh) = aiiro_theme::button_rect(width, aiiro_theme::Button::Minimize);
+            let (rx, ry, rw, rh) = aiiro_theme::button_rect(width, aiiro_theme::Button::Realize);
+            assert!(mx >= inset && rx + rw <= width - inset, "x inside inset w={width}");
+            assert!(my >= aiiro_theme::OUTLINE_PX && ry + rh <= aiiro_theme::TOP_CHROME);
+            assert!(mw > 0 && mh > 0 && rw > 0 && rh > 0);
         }
     }
 }

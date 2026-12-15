@@ -149,10 +149,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     pressed: None,
                 };
                 let frame = aiiro_theme::draw_frame(fw, fh, &window_title(window), &state);
-                let inset = (aiiro_theme::OUTLINE_PX + aiiro_theme::BORDER_STRIP) as i32;
+                // Same origin math as the GL path and the hit model.
+                let origin = crate::shell::element::ssd_frame_origin(loc);
                 pixmap.draw_pixmap(
-                    loc.x - inset,
-                    loc.y - aiiro_theme::TOP_CHROME as i32,
+                    origin.x,
+                    origin.y,
                     frame.as_ref(),
                     &PixmapPaint {
                         quality: FilterQuality::Nearest,

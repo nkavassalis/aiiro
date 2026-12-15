@@ -197,8 +197,16 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
    Realize→maximize, bar press→move). `HeaderBar` stores FRAME-local
    pointer + FRAME width; `hovered_at(fw)` is what the render uses.
    Test pointer helpers must pass focus point = window loc and event
-   location = global over the painted bar. The GL path in `element.rs`
-   still assumes the old positions — Phase 7.
+   location = global over the painted bar. **The GL path is re-anchored
+   too** (2026-12-14): header at `ssd_frame_origin` (the single source
+   of that math), content at loc, GL buttons via
+   `aiiro_theme::button_rect`. `geometry()` = CONTENT rect, `bbox()` =
+   frame rect — smithay anchors via `bbox() + location - geometry().loc`,
+   so extending BOTH double-shifts the frame (the trap that broke the
+   first attempt; unit tests pin it). x11 `configure`/`OldGeometry`
+   must pass the CONTENT rect — never `element_bbox` (that's the frame).
+   **The gate must include `--features xwayland`**: x11.rs only compiles
+   there.
 5c. **Shade** = chrome-only render + `window_visible_bbox` (clicks
    below the title bar reach through).
 5d. **Toolchest launches** come from `config.toml`

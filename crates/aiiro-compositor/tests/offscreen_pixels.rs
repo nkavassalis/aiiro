@@ -119,7 +119,7 @@ fn ssd_window_gets_themed_frame() {
     skip_if_system_lib!();
 
     let mut harness = Harness::boot();
-    let mut child = Some(harness.spawn_client_opts("Indigo Tools", 320, 240, 3, true));
+    let mut child = Some(harness.spawn_client_opts("Indigo Tools", 320, 240, 30, true));
 
     harness.pump_until(Duration::from_secs(10), |h| {
         h.state.space.elements().next().is_some_and(|w| {

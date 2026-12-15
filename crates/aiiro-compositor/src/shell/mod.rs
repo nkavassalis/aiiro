@@ -45,7 +45,7 @@ use crate::{
     ClientState,
 };
 
-mod element;
+pub mod element;
 mod grabs;
 pub(crate) mod ssd;
 pub use self::ssd::HEADER_BAR_HEIGHT;
