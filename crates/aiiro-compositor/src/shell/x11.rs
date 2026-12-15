@@ -63,11 +63,18 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
         window.set_mapped(true).unwrap();
         let window = WindowElement(Window::new_x11_window(window));
         place_new_window(&mut self.space, self.pointer.current_location(), &window, true);
-        let bbox = self.space.element_bbox(&window).unwrap();
+        // Configure with the CONTENT rect (element_bbox is now the frame
+        // rect since the 2026-12-14 re-anchor; the client must not be
+        // told its geometry includes our chrome).
+        let content = self
+            .space
+            .element_location(&window)
+            .map(|loc| smithay::utils::Rectangle::new(loc, window.0.geometry().size))
+            .unwrap_or_else(|| window.0.geometry());
         let Some(xsurface) = window.0.x11_surface() else {
             unreachable!()
         };
-        xsurface.configure(Some(bbox)).unwrap();
+        xsurface.configure(Some(content)).unwrap();
         window.set_ssd(!xsurface.is_decorated());
         // 4DWM: the panel is always on top; nothing lands under it.
         if self.panel_enabled {
@@ -214,7 +221,12 @@ impl<BackendData: Backend> XwmHandler for AnvilState<BackendData> {
             }) {
                 trace!("Unfullscreening: {:?}", elem);
                 output.user_data().get::<FullscreenSurface>().unwrap().clear();
-                window.configure(self.space.element_bbox(elem)).unwrap();
+                let content = self
+                    .space
+                    .element_location(elem)
+                    .map(|loc| smithay::utils::Rectangle::new(loc, elem.0.geometry().size))
+                    .unwrap_or_else(|| elem.0.geometry());
+                window.configure(content).unwrap();
                 self.backend_data.reset_buffers(output);
             }
         }
@@ -338,7 +350,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return;
         };
 
-        let old_geo = self.space.element_bbox(&elem).unwrap();
+        // CONTENT rect: restore does configure(rect) + map_element(rect
+        // .loc), and element_bbox is the frame rect since the re-anchor.
+        let old_geo = self
+            .space
+            .element_location(&elem)
+            .map(|loc| smithay::utils::Rectangle::new(loc, elem.0.geometry().size))
+            .unwrap_or_else(|| elem.0.geometry());
         let outputs_for_window = self.space.outputs_for_element(&elem);
         let output = outputs_for_window
             .first()

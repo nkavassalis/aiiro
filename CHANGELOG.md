@@ -4,6 +4,40 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### GL-path re-anchor (2026-12-14, `feat/gl-reanchor`)
+
+The Phase-6 hit-model fix left the GL renderer (Phase-7 GPU box) on the
+old anvil model. Aligned — and found it was wrong in the same way plus
+one more:
+
+- **Header now draws at the frame origin** (`loc - (inset, TOP_CHROME)`)
+  and content at its own location; the old code drew the header AT loc
+  and pushed content down by the header height.
+- **GL button placement comes from `aiiro_theme::button_rect`** — the
+  same geometry the offscreen painter and `HeaderBar::clicked` use. The
+  old code used anvil's close/maximize-right-of-width math, which does
+  not match the measured theme. (SolidColor buffers remain Phase-7
+  placeholders for theme-painted buttons.)
+- **`geometry()` is now the CONTENT rect** (the old model grew it
+  downward by the header height — clicks 0..32 px below any window were
+  swallowed). The frame belongs to `bbox()` (the input region). The
+  smithay anchor trap: `Element::bbox = element.bbox() + location -
+  element.geometry().loc` — extending BOTH double-shifts the frame;
+  pinned by unit tests (`ssd_frame_origin`, button placement).
+- `ssd_frame_origin` is the single source of the frame-origin math for
+  the offscreen pass, the GL path and the hit model.
+- x11 `configure` / `OldGeometry` now pass the CONTENT rect (an X
+  client must never be told its geometry includes our chrome).
+- Two test-lifetime flakes fixed (toolchest launch 15 s lifetime vs
+  15 s pump; offscreen pixel test 3 s lifetime): clients died while the
+  pump was still waiting under parallel load. 4 consecutive clean
+  full-tier runs after.
+- Gate note: the xwayland feature must be in the gate — the x11.rs
+  edits only compile under `--features xwayland` and a broken
+  `Rectangle::from_loc_and_dims` slipped through a defaults-off gate.
+
++2 unit tests (lib tier 9).
+
 ### config.toml (PLAN phase 4, 2026-12-14, `feat/config-toml`)
 
 - `$AIIRO_CONFIG` or `$XDG_CONFIG_HOME/aiiro/config.toml`; defaults are
