@@ -14,6 +14,11 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 - **File logging**: `AIIRO_LOG_FILE=/path` tees to stderr + file
   (append; disk failures never kill the compositor; no new dep).
   Default level `info` when `RUST_LOG` unset.
+- `docs/playground.md`: try `--tty-udev` on a free VM — Hyper-V
+  (in-kernel `hyperv_drm` KMS, llvmpipe GL) or VirtualBox 7 with 3D
+  accel — real seat, real KMS, no paid software, no account-signup
+  requirements. Smoke checklist included. NVIDIA-specific risk stays
+  parked for a future Spark day.
 - `packaging/aiiro.session` + `docs/phase-7-prep.md` (Spark survey:
   GB10, driver 580.173.02, **nvidia-drm not loaded / no connectors**,
   headless server config; gating risks + bring-up runbook — each
