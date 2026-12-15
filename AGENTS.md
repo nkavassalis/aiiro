@@ -201,9 +201,21 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
    still assumes the old positions — Phase 7.
 5c. **Shade** = chrome-only render + `window_visible_bbox` (clicks
    below the title bar reach through).
-5d. **Toolchest launches** are `AIIRO_CMD_<LABEL>` env vars (`sh -c`,
-   WAYLAND_DISPLAY set); migrate to `config.toml` when phase-4 config
-   lands. No era apps baked in.
+5d. **Toolchest launches** come from `config.toml`
+   `[toolchest.commands]` (label upper-snake → command), with
+   `AIIRO_CMD_<LABEL>` env as an override; `sh -c` with
+   `WAYLAND_DISPLAY` **and the compositor's captured `runtime_dir`**
+   in the child env — never the process-global `XDG_RUNTIME_DIR`
+   (parallel-test flake, 2026-12-14). No era apps baked in.
+5e. **config.toml** (PLAN phase 4): load at init (`$AIIRO_CONFIG` else
+   `$XDG_CONFIG_HOME/aiiro/config.toml`), hot reload on a 1 s mtime
+   timer; **a bad file is never fatal** (defaults survive load, last
+   good survives reload). `[shortcuts]` replaces defaults per action;
+   matching is EXACT on modifiers. ctrl+alt+BackSpace quit, VT-switch
+   and Super+1..9 are hard-coded escape hatches — keep them
+   non-configurable (a broken config must not lock you out). Theme
+   colors and per-app CSD are deliberately NOT config keys yet
+   (measured colors, invariant #12).
 6. Click focuses + raises; `Super+Tab` cycles MRU and raises;
    `Super+Shift+Tab` restores the most-recently-minimized window
    (STOPGAP — the Phase-5 Front Panel is the 4DWM restore path; remove

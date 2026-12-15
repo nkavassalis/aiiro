@@ -4,6 +4,34 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### config.toml (PLAN phase 4, 2026-12-14, `feat/config-toml`)
+
+- `$AIIRO_CONFIG` or `$XDG_CONFIG_HOME/aiiro/config.toml`; defaults are
+  the built-in table. Sections: `[desks] count`, `[panel] enabled`,
+  `[apps] terminal`, `[toolchest] commands` (label → command line;
+  `AIIRO_CMD_*` env still overrides), `[shortcuts]` (action → combo
+  like `"Super+Shift+Tab"`, replacing defaults per action).
+- **Never fatal**: a bad file logs and keeps defaults; a bad hot reload
+  keeps the last good config. `deny_unknown_fields` catches typos.
+- **Hot reload** on a 1 s mtime timer (desks/panel apply live;
+  shortcuts and commands are read through `config` at use time).
+- **Hard-coded escape hatches, deliberately NOT configurable**:
+  ctrl+alt+BackSpace quits (a broken config can't lock you out),
+  VT-switch, Super+1..9. Super+q is now a *configurable default* — the
+  hatch is the BackSpace one.
+- Key matching is now **exact** (extra held modifiers no longer fire
+  the legacy table's loose matches).
+- Flake fixed: Toolchest-launched apps inherit the compositor's
+  `XDG_RUNTIME_DIR` (captured at socket-bind) instead of the
+  process-global env, which parallel tests (or any later setenv) could
+  move under them. 4 consecutive clean full-tier runs after.
+- `config.example.toml` documents every key. Fuzz test: 20k seeded
+  garbage inputs, parser never panics. 4 new nested tests + 5 config
+  unit tests (lib tier 7).
+- Still deferred (recorded): theme-color overrides (measured colors
+  belong behind Style-Manager-era UI, not a string parser) and
+  per-app CSD overrides.
+
 ### Phase 6 + polish (2026-12-14, `feat/phase6-polish`)
 
 - **XWayland (PLAN phase 6)**: `--features xwayland` compiles and runs;
