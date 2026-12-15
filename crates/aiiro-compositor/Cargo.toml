@@ -54,6 +54,11 @@ x11 = ["smithay/backend_x11", "x11rb", "smithay/renderer_gl", "smithay/backend_v
 udev = [
     "smithay-drm-extras",
     "smithay/backend_libinput",
+    # backend::session (the libseat/libinput session glue) is its own
+    # feature; without it the udev backend never compiled (found in
+    # Phase-7 prep, 2026-12-14 — this feature had never been built).
+    "smithay/backend_session",
+    "smithay/backend_session_libseat",
     "smithay/backend_udev",
     "smithay/backend_drm",
     "smithay/backend_gbm",

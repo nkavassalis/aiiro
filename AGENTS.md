@@ -205,8 +205,10 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
    so extending BOTH double-shifts the frame (the trap that broke the
    first attempt; unit tests pin it). x11 `configure`/`OldGeometry`
    must pass the CONTENT rect — never `element_bbox` (that's the frame).
-   **The gate must include `--features xwayland`**: x11.rs only compiles
-   there.
+   **The gate must include `--features xwayland` AND `--features udev`**
+   (clippy/check): x11.rs only compiles under xwayland, and the udev
+   backend sat broken-until-Phase-7-prep precisely because no gate ever
+   built it.
 5c. **Shade** = chrome-only render + `window_visible_bbox` (clicks
    below the title bar reach through).
 5d. **Toolchest launches** come from `config.toml`

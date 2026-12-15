@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=aiiro (藍色)
+Comment=An original re-implementation of SGI 4DWM for modern Linux
+Exec=aiiro-compositor --tty-udev
+Type=WaylandSession
+DesktopNames=aiiro
