@@ -15,6 +15,7 @@ pub mod input_handler;
 pub mod render;
 pub mod render_offscreen;
 pub mod shell;
+pub mod config;
 pub mod state;
 #[cfg(feature = "udev")]
 pub mod udev;

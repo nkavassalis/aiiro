@@ -1,0 +1,36 @@
+# aiiro config — copy to $XDG_CONFIG_HOME/aiiro/config.toml
+# (or point AIIRO_CONFIG at the file). Unknown keys and bad values are
+# rejected loudly: load errors keep the built-in defaults, a bad hot
+# reload keeps the last good config.
+
+[desks]
+count = 4            # 4DWM's default layout had four
+
+[panel]
+enabled = true       # the Front Panel (Toolchest, desks, iconified)
+
+[apps]
+terminal = "weston-terminal"   # Super+Return
+
+[toolchest]
+# Menu-item label (upper snake) -> command line, run via `sh -c` with
+# WAYLAND_DISPLAY and the compositor's XDG_RUNTIME_DIR set. Unset items
+# are honest no-ops. (AIIRO_CMD_<LABEL> env vars also work as an
+# override.) Examples:
+#   HELP_BROWSER = "firefox"
+#   PERFORMANCE_MONITOR = "gnome-system-monitor"
+[toolchest.commands]
+# HELP_BROWSER = "your-browser"
+
+[shortcuts]
+# Replace any default binding. Modifiers: super|win|logo, shift,
+# ctrl|control, alt|meta; keysym names are xkb (case-insensitive).
+# Actions: quit, change_view, restore_minimized, frame_menu,
+# close_focused, prev_desk, next_desk, move_window_prev_desk,
+# move_window_next_desk, run_terminal.
+# Defaults: quit="Super+q", change_view="Super+Tab",
+#   restore_minimized="Super+Shift+Tab", frame_menu="Alt+space",
+#   close_focused="Alt+F4", prev_desk="Ctrl+Alt+Left",
+#   next_desk="Ctrl+Alt+Right", move_window_prev_desk="Ctrl+Alt+Shift+Left",
+#   move_window_next_desk="Ctrl+Alt+Shift+Right", run_terminal="Super+Return".
+# quit = "Ctrl+Alt+Shift+Q"

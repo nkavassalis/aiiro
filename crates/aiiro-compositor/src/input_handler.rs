@@ -240,7 +240,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 // should be forwarded to the client or not.
                 if let KeyState::Pressed = state {
                     if !inhibited {
-                        let action = process_keyboard_shortcut(*modifiers, keysym);
+                        let action = data.process_key_shortcut(*modifiers, keysym);
 
                         if action.is_some() {
                             suppressed_keys.push(keysym);
@@ -1437,7 +1437,7 @@ impl AnvilState<UdevData> {
 /// Possible results of a keyboard action
 #[allow(dead_code)] // some of these are only read if udev is enabled
 #[derive(Debug)]
-enum KeyAction {
+pub enum KeyAction {
     /// Quit the compositor
     Quit,
     /// Cycle keyboard focus to the next (least-recently-used) window
@@ -1473,70 +1473,65 @@ enum KeyAction {
     None,
 }
 
-fn process_keyboard_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Option<KeyAction> {
-    if modifiers.ctrl && modifiers.alt && keysym == Keysym::BackSpace || modifiers.logo && keysym == Keysym::q
-    {
-        // ctrl+alt+backspace = quit
-        // logo + q = quit
-        Some(KeyAction::Quit)
-    } else if (xkb::KEY_XF86Switch_VT_1..=xkb::KEY_XF86Switch_VT_12).contains(&keysym.raw()) {
-        // VTSwitch
-        Some(KeyAction::VtSwitch(
+/// Hard-coded escape hatches, deliberately NOT configurable: a broken
+/// config must never lock you out. ctrl+alt+BackSpace quits; the anvil
+/// legacy VT-switch and Super+1..9 screen actions stay static.
+fn process_static_shortcut(modifiers: ModifiersState, keysym: Keysym) -> Option<KeyAction> {
+    if modifiers.ctrl && modifiers.alt && keysym == Keysym::BackSpace {
+        return Some(KeyAction::Quit);
+    }
+    if (xkb::KEY_XF86Switch_VT_1..=xkb::KEY_XF86Switch_VT_12).contains(&keysym.raw()) {
+        return Some(KeyAction::VtSwitch(
             (keysym.raw() - xkb::KEY_XF86Switch_VT_1 + 1) as i32,
-        ))
-    } else if modifiers.logo && modifiers.shift && keysym == Keysym::Tab {
-        // Super+Shift+Tab = restore the most recently minimized window.
-        // STOPGAP: 4DWM restored from the Front Panel icon; the panel is
-        // Phase 5. Checked BEFORE the logo+Tab branch (same keysym).
-        Some(KeyAction::RestoreMinimized)
-    } else if modifiers.logo && keysym == Keysym::Tab {
-        // Super+Tab = cycle views (4DWM next window)
-        Some(KeyAction::ChangeView)
-    } else if modifiers.alt && !modifiers.logo && !modifiers.ctrl && keysym == Keysym::F4 {
-        Some(KeyAction::CloseFocused)
-    } else if modifiers.ctrl && modifiers.alt && modifiers.shift && keysym == Keysym::Left {
-        // Shift branches FIRST: the plain Ctrl+Alt branch would also
-        // match with shift held (same keysym).
-        Some(KeyAction::MoveWindowPrevDesk)
-    } else if modifiers.ctrl && modifiers.alt && modifiers.shift && keysym == Keysym::Right {
-        Some(KeyAction::MoveWindowNextDesk)
-    } else if modifiers.ctrl && modifiers.alt && keysym == Keysym::Left {
-        Some(KeyAction::PrevDesk)
-    } else if modifiers.ctrl && modifiers.alt && keysym == Keysym::Right {
-        Some(KeyAction::NextDesk)
-    } else if modifiers.alt && !modifiers.logo && !modifiers.ctrl && keysym == Keysym::space {
-        // Alt+space = frame menu on the focused window (Motif system-menu
-        // idiom). ORIGINAL convenience — no 4DWM reference shows a
-        // keyboard-triggered frame menu.
-        Some(KeyAction::FrameMenu)
-    } else if modifiers.logo && keysym == Keysym::Return {
-        // run terminal
-        Some(KeyAction::Run("weston-terminal".into()))
-    } else if modifiers.logo && (xkb::KEY_1..=xkb::KEY_9).contains(&keysym.raw()) {
-        Some(KeyAction::Screen((keysym.raw() - xkb::KEY_1) as usize))
-    } else if modifiers.logo && modifiers.shift && keysym == Keysym::M {
-        Some(KeyAction::ScaleDown)
-    } else if modifiers.logo && modifiers.shift && keysym == Keysym::P {
-        Some(KeyAction::ScaleUp)
-    } else if modifiers.logo && modifiers.shift && keysym == Keysym::W {
-        Some(KeyAction::TogglePreview)
-    } else if modifiers.logo && modifiers.shift && keysym == Keysym::R {
-        Some(KeyAction::RotateOutput)
-    } else if modifiers.logo && modifiers.shift && keysym == Keysym::T {
-        Some(KeyAction::ToggleTint)
-    } else if modifiers.logo && modifiers.shift && keysym == Keysym::D {
-        Some(KeyAction::ToggleDecorations)
-    } else {
-        None
+        ));
+    }
+    if modifiers.logo
+        && !modifiers.shift
+        && !modifiers.ctrl
+        && !modifiers.alt
+        && (xkb::KEY_1..=xkb::KEY_9).contains(&keysym.raw())
+    {
+        return Some(KeyAction::Screen((keysym.raw() - xkb::KEY_1) as usize));
+    }
+    None
+}
+
+impl<BackendData: Backend> AnvilState<BackendData> {
+    /// Resolve a keypress: hard-coded escape hatches first, then the
+    /// `config.toml` table (defaults + `[shortcuts]` overrides).
+    pub fn process_key_shortcut(
+        &self,
+        modifiers: ModifiersState,
+        keysym: Keysym,
+    ) -> Option<KeyAction> {
+        if let Some(action) = process_static_shortcut(modifiers, keysym) {
+            return Some(action);
+        }
+        let config = self.config.borrow();
+        let binding = config.key_action(&modifiers, keysym)?;
+        Some(match binding {
+            crate::config::KeyBinding::Quit => KeyAction::Quit,
+            crate::config::KeyBinding::ChangeView => KeyAction::ChangeView,
+            crate::config::KeyBinding::RestoreMinimized => KeyAction::RestoreMinimized,
+            crate::config::KeyBinding::FrameMenu => KeyAction::FrameMenu,
+            crate::config::KeyBinding::CloseFocused => KeyAction::CloseFocused,
+            crate::config::KeyBinding::PrevDesk => KeyAction::PrevDesk,
+            crate::config::KeyBinding::NextDesk => KeyAction::NextDesk,
+            crate::config::KeyBinding::MoveWindowPrevDesk => KeyAction::MoveWindowPrevDesk,
+            crate::config::KeyBinding::MoveWindowNextDesk => KeyAction::MoveWindowNextDesk,
+            crate::config::KeyBinding::RunTerminal => KeyAction::Run(config.apps.terminal.clone()),
+        })
     }
 }
 
 #[cfg(test)]
 mod keybinding_tests {
-    //! Hermetic unit tests for the keybinding table (Phase-1 exit condition:
-    //! "hermetic tests for state transitions"). The actions themselves are
-    //! exercised by tests/state_transitions.rs.
-    use super::{process_keyboard_shortcut, KeyAction};
+    //! The configurable table lives in `config.toml` (unit-tested in
+    //! config.rs); these pin the DEFAULTS as resolved through
+    //! `Config::default().key_action`, plus the hard-coded escape
+    //! hatches. Actions themselves are exercised by the nested tier.
+    use super::{process_static_shortcut, KeyAction};
+    use crate::config::{Config, KeyBinding};
     use smithay::input::keyboard::ModifiersState;
     use xkbcommon::xkb::keysyms;
 
@@ -1550,93 +1545,57 @@ mod keybinding_tests {
         }
     }
 
-    #[test]
-    fn super_tab_is_change_view() {
-        assert!(matches!(
-            process_keyboard_shortcut(mods(true, false, false, false), keysyms::KEY_Tab.into()),
-            Some(KeyAction::ChangeView)
-        ));
+    fn resolve(m: ModifiersState, ks: xkbcommon::xkb::Keysym) -> Option<KeyBinding> {
+        Config::default().key_action(&m, ks)
     }
 
     #[test]
-    fn tab_alone_is_unbound() {
+    fn default_table() {
+        assert_eq!(
+            resolve(mods(true, false, false, false), keysyms::KEY_Tab.into()),
+            Some(KeyBinding::ChangeView)
+        );
+        assert_eq!(
+            resolve(mods(true, true, false, false), keysyms::KEY_Tab.into()),
+            Some(KeyBinding::RestoreMinimized)
+        );
+        assert_eq!(
+            resolve(mods(false, false, false, true), keysyms::KEY_space.into()),
+            Some(KeyBinding::FrameMenu)
+        );
+        assert_eq!(
+            resolve(mods(false, false, false, true), keysyms::KEY_F4.into()),
+            Some(KeyBinding::CloseFocused)
+        );
+        // Shift branch must beat the plain one (same keysym).
+        assert_eq!(
+            resolve(mods(false, true, true, true), keysyms::KEY_Right.into()),
+            Some(KeyBinding::MoveWindowNextDesk)
+        );
+        assert_eq!(
+            resolve(mods(false, false, true, true), keysyms::KEY_Right.into()),
+            Some(KeyBinding::NextDesk)
+        );
+        // Tab alone is unbound; extra modifiers fire nothing (exact match).
+        assert_eq!(resolve(mods(false, false, false, false), keysyms::KEY_Tab.into()), None);
+        assert_eq!(resolve(mods(true, false, true, false), keysyms::KEY_Tab.into()), None);
+    }
+
+    #[test]
+    fn escape_hatches_are_not_configurable() {
+        assert!(matches!(
+            process_static_shortcut(mods(false, false, true, true), keysyms::KEY_BackSpace.into()),
+            Some(KeyAction::Quit)
+        ));
+        // Super+q is CONFIGURABLE (and thus removable); the
+        // ctrl+alt+BackSpace hatch above is not.
         assert!(
-            process_keyboard_shortcut(mods(false, false, false, false), keysyms::KEY_Tab.into())
+            process_static_shortcut(mods(true, false, false, false), keysyms::KEY_q.into())
                 .is_none()
         );
-    }
-
-    #[test]
-    fn super_shift_tab_restores_and_beats_super_tab() {
         assert!(matches!(
-            process_keyboard_shortcut(mods(true, true, false, false), keysyms::KEY_Tab.into()),
-            Some(KeyAction::RestoreMinimized)
-        ));
-        // Without shift it must still be the view cycler.
-        assert!(matches!(
-            process_keyboard_shortcut(mods(true, false, false, false), keysyms::KEY_Tab.into()),
-            Some(KeyAction::ChangeView)
-        ));
-    }
-
-    #[test]
-    fn alt_space_opens_frame_menu() {
-        assert!(matches!(
-            process_keyboard_shortcut(mods(false, false, false, true), keysyms::KEY_space.into()),
-            Some(KeyAction::FrameMenu)
-        ));
-        // Super+space (terminal-ish) must NOT trigger it.
-        assert!(!matches!(
-            process_keyboard_shortcut(mods(true, false, false, false), keysyms::KEY_space.into()),
-            Some(KeyAction::FrameMenu)
-        ));
-    }
-
-    #[test]
-    fn desk_bindings_and_shift_precedence() {
-        // Ctrl+Alt+Shift+Right must MOVE THE WINDOW, not switch desks —
-        // the plain branch would also match with shift held.
-        assert!(matches!(
-            process_keyboard_shortcut(
-                mods(false, true, true, true),
-                keysyms::KEY_Right.into()
-            ),
-            Some(KeyAction::MoveWindowNextDesk)
-        ));
-        assert!(matches!(
-            process_keyboard_shortcut(
-                mods(false, false, true, true),
-                keysyms::KEY_Right.into()
-            ),
-            Some(KeyAction::NextDesk)
-        ));
-        assert!(matches!(
-            process_keyboard_shortcut(
-                mods(false, false, true, true),
-                keysyms::KEY_Left.into()
-            ),
-            Some(KeyAction::PrevDesk)
-        ));
-    }
-
-    #[test]
-    fn alt_f4_closes_focused() {
-        assert!(matches!(
-            process_keyboard_shortcut(mods(false, false, false, true), keysyms::KEY_F4.into()),
-            Some(KeyAction::CloseFocused)
-        ));
-        // Super+F4 must not (future: maximize-vertically idiom).
-        assert!(!matches!(
-            process_keyboard_shortcut(mods(true, false, false, false), keysyms::KEY_F4.into()),
-            Some(KeyAction::CloseFocused)
-        ));
-    }
-
-    #[test]
-    fn super_q_still_quits() {
-        assert!(matches!(
-            process_keyboard_shortcut(mods(true, false, false, false), keysyms::KEY_q.into()),
-            Some(KeyAction::Quit)
+            process_static_shortcut(mods(true, false, false, false), keysyms::KEY_3.into()),
+            Some(KeyAction::Screen(2))
         ));
     }
 }

@@ -61,6 +61,14 @@ Toolchest items launch commands from `AIIRO_CMD_<LABEL>` env vars
 compositor's `WAYLAND_DISPLAY` — unset means an honest no-op.
 (`config.toml` will own these later; see PLAN phase 4.)
 
+## Configuration
+
+`$AIIRO_CONFIG` (or `$XDG_CONFIG_HOME/aiiro/config.toml`) — see
+[`config.example.toml`](config.example.toml) for every key: desk count,
+panel on/off, terminal, Toolchest commands, keybindings. Bad config
+never takes the compositor down (defaults survive a bad load; the last
+good config survives a bad reload), and ctrl+alt+BackSpace always quits.
+
 ## Testing
 
 ```sh

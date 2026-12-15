@@ -30,6 +30,9 @@ fps_ticker = { version = "1.0.0", optional = true }
 image = { version = "0.25.1", default-features = false, optional = true, features = ["png"] }
 tiny-skia = "0.11"
 xcursor = { version = "0.3.3", optional = true }
+# config.toml (PLAN phase 4; stack decision recorded in PLAN §4).
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
 
 [dependencies.smithay]
 workspace = true

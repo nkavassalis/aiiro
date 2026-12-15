@@ -41,15 +41,7 @@ pub struct FrameMenuState {
     pub height: u32,
 }
 
-/// Env lookup for a Toolchest item's command line.
-fn toolchest_command(label: &str) -> Option<String> {
-    let key: String = label
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
-        .collect();
-    let var = format!("AIIRO_CMD_{key}");
-    std::env::var(var).ok().filter(|v| !v.trim().is_empty())
-}
+
 
 /// The client-set toplevel title (xdg role data).
 fn window_title_of(window: &WindowElement) -> String {
@@ -221,6 +213,26 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         });
     }
 
+    /// Command line for a Toolchest menu item: `config.toml`
+    /// `[toolchest.commands]` first, then the `AIIRO_CMD_*` env
+    /// override (nested tier + quick hacks), then None (honest no-op).
+    fn toolchest_command_for(&self, label: &str) -> Option<String> {
+        let key = crate::config::command_key(label);
+        let from_config = self
+            .config
+            .borrow()
+            .toolchest
+            .commands
+            .get(&key)
+            .cloned()
+            .filter(|v| !v.trim().is_empty());
+        from_config.or_else(|| {
+            std::env::var(format!("AIIRO_CMD_{key}"))
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+    }
+
     /// Spawn a Toolchest app with the compositor's socket in its env.
     fn launch_toolchest_app(&mut self, cmd: &str) {
         tracing::info!(cmd, "toolchest launch");
@@ -229,6 +241,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             .clone()
             .map(|v| ("WAYLAND_DISPLAY", v))
             .into_iter()
+            .chain(
+                self.runtime_dir
+                    .as_ref()
+                    .map(|d| ("XDG_RUNTIME_DIR", d.display().to_string())),
+            )
             .collect::<Vec<_>>();
         if let Err(e) = std::process::Command::new("sh")
             .arg("-c")
@@ -373,7 +390,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 // era's); AIIRO_CMD_<LABEL> (upper snake, non-alnum -> _)
                 // sets the command line, run via `sh -c` with
                 // WAYLAND_DISPLAY set. Unset -> honest no-op.
-                if let Some(cmd) = toolchest_command(label) {
+                if let Some(cmd) = self.toolchest_command_for(label) {
                     self.launch_toolchest_app(&cmd);
                 } else {
                     tracing::debug!(label, "toolchest item has no AIIRO_CMD_* binding");

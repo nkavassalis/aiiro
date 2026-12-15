@@ -180,6 +180,16 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// The Front Panel (left strip: Toolchest, desk switcher, iconified
     /// windows). Always on, always on top — like 4DWM.
     pub panel_enabled: bool,
+    /// `config.toml` (PLAN phase 4). Loaded at init from `$AIIRO_CONFIG`
+    /// or `$XDG_CONFIG_HOME/aiiro/config.toml`; hot-reloaded by mtime on
+    /// a 1 s timer. A bad reload keeps the last good config.
+    pub config: std::cell::RefCell<crate::config::Config>,
+    pub config_path: Option<std::path::PathBuf>,
+    pub config_mtime: Option<std::time::SystemTime>,
+    /// `XDG_RUNTIME_DIR` as it was when the socket was bound. Launched
+    /// apps (Toolchest) get it explicitly — the process-global env var
+    /// may have moved on since (parallel-test flake, 2026-12-14).
+    pub runtime_dir: Option<std::path::PathBuf>,
     pub suppressed_keys: Vec<Keysym>,
     pub cursor_status: CursorImageStatus,
     pub seat_name: String,
@@ -875,6 +885,28 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             )
             .ok();
 
+        // config.toml: load once at init; hot reload on a 1 s mtime
+        // poll (same timer pattern as the reap queue).
+        let runtime_dir = std::env::var("XDG_RUNTIME_DIR").ok().map(std::path::PathBuf::from);
+        let (config_path, config) = crate::config::Config::load();
+        let config_mtime = config_path
+            .as_ref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .and_then(|m| m.modified().ok());
+        let desk_count = if config.desks.count > 0 { config.desks.count } else { 4 };
+        let panel_enabled = config.panel.enabled;
+        handle
+            .insert_source(
+                smithay::reexports::calloop::timer::Timer::from_duration(std::time::Duration::from_secs(1)),
+                |_, _, state: &mut AnvilState<BackendData>| {
+                    state.reload_config_if_changed();
+                    smithay::reexports::calloop::timer::TimeoutAction::ToDuration(
+                        std::time::Duration::from_secs(1),
+                    )
+                },
+            )
+            .ok();
+
         #[cfg(feature = "xwayland")]
         let xwayland_shell_state = xwayland_shell::XWaylandShellState::new::<Self>(&dh.clone());
 
@@ -914,8 +946,12 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             minimize_seq: 0,
             minimized_windows: Vec::new(),
             current_desk: 0,
-            desk_count: 4,
-            panel_enabled: true,
+            desk_count,
+            panel_enabled,
+            config: std::cell::RefCell::new(config),
+            config_path,
+            config_mtime,
+            runtime_dir,
             suppressed_keys: Vec::new(),
             cursor_status: CursorImageStatus::default_named(),
             seat_name,
@@ -955,6 +991,37 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
     /// Remove queued windows that are no longer alive from the space, the
     /// view ring, and the keyboard focus. Idempotent.
+    /// Hot reload (1 s mtime poll): a bad file keeps the last good
+    /// config; a good file applies desks.count / panel.enabled live.
+    /// Keybindings and toolchest commands are read through `config` at
+    /// use time, so they pick up automatically.
+    pub fn reload_config_if_changed(&mut self) {
+        let Some(path) = self.config_path.clone() else { return };
+        let Ok(meta) = std::fs::metadata(&path) else { return };
+        let Ok(mtime) = meta.modified() else { return };
+        if self.config_mtime == Some(mtime) {
+            return;
+        }
+        self.config_mtime = Some(mtime);
+        match std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| crate::config::Config::parse(&text))
+        {
+            Ok(config) => {
+                self.desk_count = if config.desks.count > 0 { config.desks.count } else { 4 };
+                self.panel_enabled = config.panel.enabled;
+                if self.current_desk >= self.desk_count {
+                    self.current_desk = 0;
+                }
+                tracing::info!(path = %path.display(), "config.toml reloaded");
+                *self.config.borrow_mut() = config;
+            }
+            Err(e) => {
+                tracing::warn!(path = %path.display(), err = %e, "bad config.toml reload; keeping last good config");
+            }
+        }
+    }
+
     pub fn reap_dead_windows(&mut self) {
         let queued = std::mem::take(&mut *self.pending_reap.lock().unwrap());
         for window in queued {

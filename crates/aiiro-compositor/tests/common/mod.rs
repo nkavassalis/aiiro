@@ -40,7 +40,15 @@ pub struct Harness {
 }
 
 impl Harness {
+    #[allow(dead_code)] // each integration-test binary compiles its own copy of this module
     pub fn boot() -> Self {
+        Self::boot_with_config(None)
+    }
+
+    /// Boot with a `config.toml` (written under the boot lock, pointed
+    /// at via `AIIRO_CONFIG` — process-global env, so it MUST happen
+    /// inside the lock).
+    pub fn boot_with_config(config_toml: Option<&str>) -> Self {
         // XDG_RUNTIME_DIR is process-global but calloop reads it when the
         // listening socket is created — parallel test threads must not
         // swap it under each other (observed: PermissionDenied / lost
@@ -80,6 +88,19 @@ impl Harness {
         std::fs::set_permissions(&runtime_dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .unwrap();
         std::env::set_var("XDG_RUNTIME_DIR", &runtime_dir);
+
+        match config_toml {
+            Some(text) => {
+                let cfg_dir = runtime_dir.join("aiiro");
+                std::fs::create_dir_all(&cfg_dir).unwrap();
+                let cfg = cfg_dir.join("config.toml");
+                std::fs::write(&cfg, text).unwrap();
+                std::env::set_var("AIIRO_CONFIG", &cfg);
+            }
+            None => {
+                std::env::remove_var("AIIRO_CONFIG");
+            }
+        }
 
         let event_loop = EventLoop::try_new().unwrap();
         let display = Display::new().unwrap();
