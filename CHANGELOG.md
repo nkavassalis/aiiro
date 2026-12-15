@@ -4,6 +4,32 @@ All notable changes to aiiro (藍色). Dates are `YYYY-MM-DD`.
 
 ## Unreleased
 
+### Phase 5 — Front Panel (2026-12-14, `feat/front-panel`)
+
+- **Toolchest painted from measurement** (`tests/reference/
+  Irixnetscape.png` top-left): gray `#808080` face, black outlines,
+  italic labels, header row. Canonical items Desktop / Selected /
+  Internet / Find / System / Help (the reference's "SOFTIMAGE Products"
+  is that user's install, not canonical). Clicking an item opens its
+  menu (items from the video frame: checks + submenu arrows); actions
+  are stubs — app launching is Phase 6.
+- **Panel body is ORIGINAL design in the measured language** (desk
+  switcher + iconified-window rows): no reference capture shows the
+  full-height Front Panel. Do not present it as fidelity.
+- Panel is **always on, always on top** (4DWM): rendered above windows,
+  below menus; its strip owns pointer events; new windows are clamped
+  right of it.
+- **Iconified windows now restore by clicking their panel icon** — the
+  real 4DWM path. Super+Shift+Tab stays as the keyboard stopgap.
+- `FrameMenuState` gained `kind: MenuKind::{Frame,Toolchest}` +
+  `window: Option<..>`; activation dispatches by provenance.
+- Fixed a latent panic: `HeaderBar::clicked` subtracted button widths
+  from the header width unguarded — windows narrower than 54 px
+  overflowed (found by a misrouted test click; now `saturating_sub`).
+- 3 new nested tests (`tests/front_panel.rs`), 2 new theme tests
+  (14 total), 2 new goldens (`panel_desk0`, `panel_desk2`) — 10 goldens
+  byte-exact.
+
 ### Phase 4 — 4DWM desks (2026-12-14, `feat/desks`)
 
 - Desks implemented as **one Space + per-window desk tag + visibility

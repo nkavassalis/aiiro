@@ -557,7 +557,7 @@ fn alt_space_opens_frame_menu_on_focused_window() {
     {
         let m = h.state.frame_menu.borrow();
         let m = m.as_ref().unwrap();
-        assert_eq!(m.window, window, "menu must belong to the focused window");
+        assert_eq!(m.window.as_ref(), Some(&window), "menu must belong to the focused window");
         // Anchored under the header bar.
         assert!(m.pos.y >= 300.0 - aiiro_theme::TOP_CHROME as f64);
     }

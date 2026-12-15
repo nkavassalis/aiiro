@@ -185,6 +185,43 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             );
         }
 
+        // The Front Panel is always on top of windows (4DWM) and below
+        // menus. Iconified windows show as panel icons (the restore
+        // path that replaced the Super+Shift+Tab-only stopgap).
+        if self.panel_enabled {
+            let icons: Vec<String> = self
+                .minimized_windows
+                .iter()
+                .map(|w| {
+                    w.0.toplevel()
+                        .map(|t| {
+                            let surface = t.wl_surface().clone();
+                            smithay::wayland::compositor::with_states(&surface, |states| {
+                                states
+                                    .data_map
+                                    .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
+                                    .map(|d| d.lock().unwrap().title.clone())
+                                    .unwrap_or_default()
+                            })
+                            .unwrap_or_default()
+                        })
+                        .unwrap_or_default()
+                })
+                .collect();
+            let panel = aiiro_theme::draw_panel(height, self.current_desk, self.desk_count, &icons);
+            pixmap.draw_pixmap(
+                0,
+                0,
+                panel.as_ref(),
+                &PixmapPaint {
+                    quality: FilterQuality::Nearest,
+                    ..PixmapPaint::default()
+                },
+                Transform::identity(),
+                None,
+            );
+        }
+
         // The frame menu paints above everything (compositor-owned
         // overlay; aiiro-theme is the single source of its pixels).
         if let Some(menu) = self.frame_menu.borrow().as_ref() {

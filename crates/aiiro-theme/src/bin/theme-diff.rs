@@ -97,6 +97,13 @@ fn main() {
         let pixmap = aiiro_theme::draw_menu(&menu_items, mw, sel, hov);
         save_or_compare(&mut failures, bless, &golden_dir, name, &pixmap);
     }
+    for (name, desk, icons) in [
+        ("panel_desk0", 0u8, vec![]),
+        ("panel_desk2", 2u8, vec!["Mail Tool".to_string(), "Shell Tool".to_string()]),
+    ] {
+        let pixmap = aiiro_theme::draw_panel(400, desk, 4, &icons);
+        save_or_compare(&mut failures, bless, &golden_dir, name, &pixmap);
+    }
     for (name, state) in states() {
         let pixmap = aiiro_theme::draw_frame(fw, fh, "Indigo Tools", &state);
         save_or_compare(&mut failures, bless, &golden_dir, name, &pixmap);

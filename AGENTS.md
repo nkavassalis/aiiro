@@ -167,6 +167,17 @@ deliver flushed events nested on this box (`docs/spike-0.md` bug #3).
 5. `render_offscreen` paints the client's exact pixels at the window's
    location and the steel-blue `aiiro_theme::DESKTOP` outside —
    `offscreen_pixels::offscreen_render_shows_client_pixels`.
+5a0. **Front Panel** (`aiiro_theme::draw_panel` / `hit_test_panel` —
+   shared `PanelLayout`, painting and hit-testing cannot disagree):
+   always on, always on top, left strip, `panel_button_press` is the
+   ONLY entry point for panel clicks (called from `on_pointer_button`
+   for real devices; the nested tier drives it directly — seat
+   injection is the known device gap). The **Toolchest is MEASURED**
+   (Irixnetscape.png: face `#808080`, black outlines, italic labels);
+   the **desk switcher and icon rows are ORIGINAL** (no panel-open
+   reference exists — re-measure if one arrives, do not "tidy" them
+   into fidelity claims). Toolchest menu actions are stubs until
+   Phase 6 (app launching). Windows clamp to `x >= PANEL_W + 4`.
 5a. **Desks** are one `Space` + `WindowState::desk` + a visibility
    filter — NOT multiple Spaces. **Every** hit-test/render path must
    use `desk_element_under` / `window_on_current_desk`;

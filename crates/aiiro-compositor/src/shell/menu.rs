@@ -29,7 +29,10 @@ use crate::state::{AnvilState, Backend};
 /// The open frame menu (at most one at a time — 4DWM had no stacked menus).
 #[derive(Debug, Clone)]
 pub struct FrameMenuState {
-    pub window: WindowElement,
+    /// Which menu this is: frame actions target `window`; the Toolchest
+    /// menu has no window (its items launch apps — Phase 6).
+    pub kind: MenuKind,
+    pub window: Option<WindowElement>,
     pub items: Vec<aiiro_theme::MenuItem>,
     pub selected: usize,
     /// Top-left of the menu in global logical coordinates.
@@ -38,8 +41,30 @@ pub struct FrameMenuState {
     pub height: u32,
 }
 
+/// The client-set toplevel title (xdg role data).
+fn window_title_of(window: &WindowElement) -> String {
+    let Some(surface) = window.0.toplevel().map(|t| t.wl_surface().clone()) else {
+        return String::new();
+    };
+    smithay::wayland::compositor::with_states(&surface, |states| {
+        states
+            .data_map
+            .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
+            .map(|d| d.lock().unwrap().title.clone())
+            .unwrap_or_default()
+    })
+    .unwrap_or_default()
+}
+
 /// BTN_RIGHT (Linux input-event-codes).
 pub const BTN_RIGHT: u32 = 273;
+
+/// Open-menu provenance (drives activation semantics).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuKind {
+    Frame,
+    Toolchest,
+}
 
 /// Which 4DWM interactive grab is running (activated from the frame
 /// menu; pointer motion AND arrow keys drive it — the "very 4DWM must
@@ -115,7 +140,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
 
         *self.frame_menu.borrow_mut() = Some(FrameMenuState {
-            window: window.clone(),
+            kind: MenuKind::Frame,
+            window: Some(window.clone()),
             items,
             selected: 0,
             pos,
@@ -123,6 +149,101 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             height,
         });
         tracing::debug!(?pos, width, height, "frame menu opened");
+    }
+
+    /// Open the Toolchest menu for item `idx` at `at` (measured items;
+    /// actions are Phase 6 app launches).
+    pub fn open_toolchest_menu(&mut self, idx: usize, at: Point<f64, Logical>) {
+        let Some(label) = aiiro_theme::toolchest_items().get(idx).copied() else {
+            return;
+        };
+        let items: Vec<aiiro_theme::MenuItem> = match label {
+            "Desktop" => vec![
+                aiiro_theme::MenuItem::item("Access Files").with_check(),
+                aiiro_theme::MenuItem::item("Shared Resources").with_check(),
+                aiiro_theme::MenuItem::item("Customize").with_submenu(),
+                aiiro_theme::MenuItem::separator("Group"),
+                aiiro_theme::MenuItem::item("Wallpaper"),
+                aiiro_theme::MenuItem::item("Background"),
+                aiiro_theme::MenuItem::item("Color Schemes"),
+                aiiro_theme::MenuItem::item("Screen Saver"),
+            ],
+            "Selected" => vec![
+                aiiro_theme::MenuItem::item("Extra Docs"),
+                aiiro_theme::MenuItem::item("Empty Dumpster"),
+                aiiro_theme::MenuItem::item("Eject Media"),
+                aiiro_theme::MenuItem::separator("Actions"),
+                aiiro_theme::MenuItem::item("Lay Out"),
+            ],
+            "Internet" => vec![
+                aiiro_theme::MenuItem::item("Web Browser"),
+                aiiro_theme::MenuItem::item("Mail"),
+                aiiro_theme::MenuItem::item("Conferencing"),
+            ],
+            "Find" => vec![
+                aiiro_theme::MenuItem::item("File Find"),
+                aiiro_theme::MenuItem::item("Man Page Browser"),
+            ],
+            "System" => vec![
+                aiiro_theme::MenuItem::item("Performance Monitor"),
+                aiiro_theme::MenuItem::item("Style Manager"),
+                aiiro_theme::MenuItem::item("Tool Manager"),
+                aiiro_theme::MenuItem::separator("Session"),
+                aiiro_theme::MenuItem::item("Lock Display"),
+                aiiro_theme::MenuItem::item("Shutdown"),
+            ],
+            "Help" => vec![aiiro_theme::MenuItem::item("Help Browser")],
+            _ => vec![aiiro_theme::MenuItem::item(label)],
+        };
+        let widest = items
+            .iter()
+            .map(|i| aiiro_theme::measure_text(&i.label, aiiro_theme::MENU_PX))
+            .fold(0f32, f32::max);
+        let (width, height) = aiiro_theme::menu_size(&items, widest);
+        *self.frame_menu.borrow_mut() = Some(FrameMenuState {
+            kind: MenuKind::Toolchest,
+            window: None,
+            items,
+            selected: 0,
+            pos: at,
+            width,
+            height,
+        });
+    }
+
+    /// Pointer press inside the panel strip: act on the hit region.
+    /// Returns true when the panel consumed the event.
+    pub fn panel_button_press(&mut self, loc: Point<f64, Logical>) -> bool {
+        if !self.panel_enabled || loc.x < 0.0 || loc.x >= aiiro_theme::PANEL_W as f64 {
+            return false;
+        }
+        let icons: Vec<String> = self
+            .minimized_windows
+            .iter()
+            .map(window_title_of)
+            .collect();
+        let Some(hit) = aiiro_theme::hit_test_panel(
+            loc.x.max(0.0) as u32,
+            loc.y.max(0.0) as u32,
+            self.desk_count,
+            icons.len(),
+        ) else {
+            return true; // inside the strip but no actionable region: consume
+        };
+        match hit {
+            aiiro_theme::PanelHit::Toolchest(idx) => {
+                self.open_toolchest_menu(idx, loc);
+            }
+            aiiro_theme::PanelHit::Desk(d) => {
+                self.switch_desk(d);
+            }
+            aiiro_theme::PanelHit::Icon(i) => {
+                if i < self.minimized_windows.len() {
+                    self.restore_minimized_index(i);
+                }
+            }
+        }
+        true
     }
 
     pub fn frame_menu_open(&self) -> bool {
@@ -168,7 +289,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             let idx = aiiro_theme::hit_test_menu(menu.items.len(), local_x, local_y, menu.width)
                 .filter(|i| menu.items[*i].enabled)
                 .unwrap_or(menu.selected);
-            self.activate_menu_item(&menu.window, &menu.items[idx].label);
+            self.activate_menu(&menu, &menu.items[idx].label);
         }
         true
     }
@@ -191,7 +312,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     return true;
                 };
                 self.close_frame_menu();
-                self.activate_menu_item(&menu.window, &menu.items[menu.selected].label);
+                self.activate_menu(&menu, &menu.items[menu.selected].label);
             }
             Keysym::Escape => self.close_frame_menu(),
             _ => {} // modal: swallowed
@@ -212,6 +333,22 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             }
         }
         menu.selected = idx as usize;
+    }
+
+    /// Dispatch a menu activation by provenance.
+    fn activate_menu(&mut self, menu: &FrameMenuState, label: &str) {
+        match menu.kind {
+            MenuKind::Toolchest => {
+                // Toolchest items launch apps — Phase 6 (the labels are
+                // measured; the actions need real applications).
+                tracing::debug!(label, "toolchest item (app launch is Phase 6)");
+            }
+            MenuKind::Frame => {
+                if let Some(window) = &menu.window {
+                    self.activate_menu_item(window, label);
+                }
+            }
+        }
     }
 
     /// Run one frame-menu action on `window`. Labels are the stable
@@ -338,6 +475,15 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
     }
 
+    /// Restore a specific iconified window (panel icon click).
+    pub fn restore_minimized_index(&mut self, idx: usize) {
+        if idx >= self.minimized_windows.len() {
+            return;
+        }
+        let window = self.minimized_windows.remove(idx);
+        self.map_restored_window(window);
+    }
+
     /// Restore the most recently minimized window (Super+Shift+Tab
     /// stopgap until the Phase-5 Front Panel; 4DWM restored via panel
     /// icon, which this box has no reference replacement for).
@@ -358,6 +504,13 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
         if let Some((_, idx)) = best {
             let window = self.minimized_windows.remove(idx);
+            self.map_restored_window(window);
+        }
+    }
+
+    /// Shared restore mechanics: un-flag, jump to the window's desk,
+    /// re-map at its saved location, focus it.
+    fn map_restored_window(&mut self, window: WindowElement) {
             let loc = window
                 .decoration_state()
                 .minimized_loc
@@ -381,9 +534,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     SERIAL_COUNTER.next_serial(),
                 );
             }
-            for output in self.space.outputs().cloned().collect::<Vec<_>>() {
-                self.backend_data.reset_buffers(&output);
-            }
+        for output in self.space.outputs().cloned().collect::<Vec<_>>() {
+            self.backend_data.reset_buffers(&output);
         }
     }
 

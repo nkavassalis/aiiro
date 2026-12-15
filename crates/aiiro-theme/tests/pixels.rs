@@ -398,3 +398,64 @@ fn bit_text_is_1bpp_and_aa_text_is_not() {
     let aa = distinct(&render(Smoothing::Antialiased));
     assert!(aa.len() > 4, "aa text must have intermediate levels, got {}", aa.len());
 }
+
+// --- Front Panel + Toolchest ---------------------------------------------
+// Toolchest face/outline are MEASURED (Irixnetscape.png); the desk
+// switcher and icon rows are ORIGINAL (see the note in lib.rs).
+
+#[test]
+fn panel_toolchest_measured_face_and_labels() {
+    let pm = draw_panel(400, 0, 4, &[]);
+    // Toolchest face is the measured #808080 (sample inside a row, away
+    // from text/bevels: right side of the "Desktop" row).
+    let layout = PanelLayout::new(4, 0);
+    let row_y = layout.toolchest_y + OUTLINE_PX + PANEL_ROW_H; // first item row
+    assert_eq!(
+        px(&pm, PANEL_W - 20, row_y + PANEL_ROW_H / 2),
+        (TOOLCHEST_FACE[0], TOOLCHEST_FACE[1], TOOLCHEST_FACE[2], 255),
+        "toolchest face is the measured #808080"
+    );
+    // Every canonical item label paints ink in its row.
+    for (i, item) in toolchest_items().iter().enumerate() {
+        let ry = layout.toolchest_y + OUTLINE_PX + (i as u32 + 1) * PANEL_ROW_H;
+        let ink = (OUTLINE_PX + 8..OUTLINE_PX + 70).any(|x| {
+            ((ry + 2)..(ry + PANEL_ROW_H - 2)).any(|y| {
+                let (r, g, b, a) = px(&pm, x, y);
+                a > 128 && r < 60 && g < 60 && b < 60
+            })
+        });
+        assert!(ink, "toolchest item '{item}' has no label ink");
+    }
+    // Black outline around the toolchest block.
+    assert_eq!(px(&pm, 4, layout.toolchest_y), (0, 0, 0, 255));
+}
+
+#[test]
+fn panel_desk_buttons_and_hit_test_agree() {
+    let icons = vec!["Mail Tool".to_string(), "Shell Tool".to_string()];
+    let pm = draw_panel(600, 2, 4, &icons);
+    // Desk 2 is selected: reverse video (black face).
+    let layout = PanelLayout::new(4, icons.len());
+    let by = layout.desks_y + PANEL_ROW_H + 2 * (PANEL_ROW_H + 4);
+    assert_eq!(px(&pm, PANEL_W - 24, by + PANEL_ROW_H / 2), (0, 0, 0, 255), "selected desk reverse video");
+    // Desk 0 is not selected: silver face.
+    let by0 = layout.desks_y + PANEL_ROW_H;
+    assert_eq!(px(&pm, PANEL_W - 24, by0 + PANEL_ROW_H / 2), (PANEL_FACE[0], PANEL_FACE[1], PANEL_FACE[2], 255));
+
+    // Hit-test agrees with the painted rows.
+    for d in 0..4u8 {
+        let y = layout.desks_y + PANEL_ROW_H + (d as u32) * (PANEL_ROW_H + 4) + PANEL_ROW_H / 2;
+        assert_eq!(hit_test_panel(PANEL_W / 2, y, 4, icons.len()), Some(PanelHit::Desk(d)), "desk {d}");
+    }
+    for i in 0..icons.len() {
+        let y = layout.icons_y + PANEL_ROW_H + (i as u32) * (PANEL_ROW_H + 8) + PANEL_ROW_H / 2;
+        assert_eq!(hit_test_panel(PANEL_W / 2, y, 4, icons.len()), Some(PanelHit::Icon(i)), "icon {i}");
+    }
+    // Toolchest rows hit-test (skip the header row).
+    let header_y = layout.toolchest_y + PANEL_ROW_H / 2;
+    assert_eq!(hit_test_panel(PANEL_W / 2, header_y, 4, icons.len()), None, "header is not an item");
+    let first_y = layout.toolchest_y + PANEL_ROW_H + PANEL_ROW_H / 2;
+    assert_eq!(hit_test_panel(PANEL_W / 2, first_y, 4, icons.len()), Some(PanelHit::Toolchest(0)));
+    // Right of the panel is nothing.
+    assert_eq!(hit_test_panel(PANEL_W, first_y, 4, icons.len()), None);
+}

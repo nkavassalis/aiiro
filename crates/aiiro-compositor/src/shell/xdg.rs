@@ -51,6 +51,15 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         place_new_window(&mut self.space, self.pointer.current_location(), &window, true);
         // 4DWM: a new window lives on the desk it was opened on.
         window.decoration_state().desk = self.current_desk;
+        // Windows never land under the Front Panel (it is always on top).
+        if self.panel_enabled {
+            if let Some(loc) = self.space.element_location(&window) {
+                let min_x = aiiro_theme::PANEL_W as i32 + 4;
+                if loc.x < min_x {
+                    self.space.map_element(window.clone(), (min_x, loc.y), true);
+                }
+            }
+        }
         self.note_view_focus(&window);
         self.watch_window_destruction(&window, surface.wl_surface());
 
